@@ -420,6 +420,9 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; justif
 .tile .num .led.ok { background: var(--ok); box-shadow: 0 0 8px var(--ok); opacity: 1; }
 .tile .num .led.warn { background: var(--warn); box-shadow: 0 0 8px var(--warn); opacity: 1; }
 .tile .num .led.crit { background: var(--crit); box-shadow: 0 0 8px var(--crit); opacity: 1; }
+/* stock-O2 status tile (data-info="o2"): the status word sits in the middle of the card */
+.tile[data-info="o2"] .num { margin: auto 0; text-align: center; }
+.tile[data-info="o2"] .sub { text-align: center; }
 .tile.alarm { border-color: var(--crit) !important; animation: tg-alarm 1s ease-in-out infinite; }
 .tile.alarm .num .v { color: var(--crit); }
 /* tile look (tg-tiles lk): a dial face in place of the line graph */
@@ -1048,7 +1051,9 @@ html.nospd .tabs { grid-template-columns: repeat(4, 1fr); }
     "ธันเดอร์": "Thunder", "ไทเทเนียม": "Titanium", "อำพัน": "Amber", "น้ำแข็ง": "Ice", "เรซไลน์": "Raceline", "องศาไฟจุดระเบิด": "Ignition", "ชดเชยน้ำมัน": "Fuel trim", "ใช้งานบ่อย": "Usage", "คาร์บอน": "Carbon", "โคบอลต์": "Cobalt",
     "Closed Loop": "Closed loop", "ECU ชดเชยตาม O2": "ECU trims on O2", "Open Loop": "Open loop", "บิดสุด เติมน้ำมันหนา": "WOT, extra fuel", "เครื่องยังไม่ติด": "Engine not running", "เครื่องเย็น เติมน้ำมันเผื่อ": "Cold engine, extra fuel", "O2 ยังไม่พร้อม ใช้ค่าตั้งต้น": "O2 not ready, base fuelling", "ผ่อนคันเร่งรอบสูง": "Off throttle at high rpm",
     "คันเร่ง (TPS)": "Throttle (TPS)", "แรงดันไอดี (MAP)": "Intake pressure (MAP)", "องศาไฟจุดระเบิด (IGT)": "Ignition (IGT)", "เวลาเปิดหัวฉีด (INJ)": "Injection (INJ)",
-    "O2 เดิมโรงงาน": "Stock O2", "อุณหภูมิเครื่อง": "Engine temp", "อุณหภูมิไอดี (IAT)": "Intake air (IAT)", "แบตเตอรี่": "Battery", "โหมดหัวฉีด": "Fuel mode",
+    "O2 เดิมโรงงาน": "Stock O2", "อุณหภูมิเครื่อง": "Engine temp",
+    "ชดเชยน้ำมัน (fuel trim)": "Fuel trim", "บางมาก": "Very lean", "เติม": "Adding", "ลด": "Cutting", "เช็กสาย": "Check wiring",
+    "ไฟเซนเซอร์คันเร่ง (TPS)": "TPS signal", "ไฟเซนเซอร์คันเร่ง": "TPS signal", "ไฟเซนเซอร์อุณหภูมิ": "Temp sensor signal", "อุณหภูมิไอดี (IAT)": "Intake air (IAT)", "แบตเตอรี่": "Battery", "โหมดหัวฉีด": "Fuel mode",
     "ปกติ": "OK", "ระวัง": "Caution", "สูง": "Alert", "ต่ำ": "Low",
     "สรุปทริป": "Trip summary", "เวลาขับขี่": "Ride time", "ความเร็วเฉลี่ย": "Avg speed",
     "เวลาที่ความร้อนเกิน 110 °C": "Time over 110 °C", "จำนวนครั้งที่ความร้อนเกิน": "Times over 110 °C", "แบตต่ำสุด": "Min battery",
@@ -1057,7 +1062,7 @@ html.nospd .tabs { grid-template-columns: repeat(4, 1fr); }
     "แยกเส้น": "Separate", "ซ้อน รอบ/AFR": "RPM/AFR overlay", "กราฟรอบเครื่องและ AFR 30 วินาทีล่าสุด": "Engine speed and AFR, last 30 seconds",
     "วิเคราะห์ส่วนผสมหนา-บางตามรอบเครื่องยนต์ (เส้นประสีส้ม = Stoich 14.7)": "See at which rpm the mixture goes rich or lean as you open the throttle. The gold dashed line is AFR 14.7.",
     "ต้องใช้ Wideband ถึงจะเก็บตารางนี้ได้ O2 เดิมบอกได้แค่หนาหรือบาง": "This map needs a wideband. The stock O2 only tells rich or lean.",
-    "ข้อมูลสด": "Live values", "จัดหน้า": "Edit", "✏️ จัดหน้า": "✏️ Edit", "รอรถจอด…": "Waiting for a stop…", "＋ เพิ่มช่อง": "＋ Add a tile",
+    "ข้อมูลสด": "Live values", "จัดหน้า": "Edit", "หน้าเดิม": "Normal look", "✏️ จัดหน้า": "✏️ Edit", "รอรถจอด…": "Waiting for a stop…", "＋ เพิ่มช่อง": "＋ Add a tile",
     "แสดงครบทุกช่องแล้ว": "All tiles are shown", "คืนค่าเริ่มต้น": "Reset to default", "เสร็จ": "Done",
     "เลื่อนขึ้น": "Move up", "เลื่อนลง": "Move down", "ซ่อน": "Hide", "แสดง": "Show", "ค่าหลัก": "Key readings", "หน้าปัดรอบเครื่อง": "RPM dial", "หน้าปัดความเร็ว": "Speed dial", "ค่าหลัก 3 ค่า": "3 key readings", "ค่าหลัก 3 ค่า (ตัวเลข)": "3 key readings (numbers)", "ค่าหลัก 3 ค่า (เข็ม)": "3 key readings (needles)", "ช่อง": "Slot", "อุณหภูมิ": "Temp", "ชุดรวม": "Combos", "ตัวเลข": "Numbers", "＋ เพิ่มการ์ด": "＋ Add a card", "ชุดหน้าสำเร็จรูป": "Ready-made pages", "ย้อนกลับหน้าเดิม": "Undo: back to my page", "มาตรฐาน": "Standard", "หน้าปัด เกียร์ AFR และค่าหลัก": "Dials, gear, AFR and key values", "เน้นรอบ": "Revs", "หน้าปัดรอบใหญ่ เกียร์ ไฟเปลี่ยนเกียร์ คันเร่ง": "Big RPM dial, gear, shift light, throttle", "ดูความร้อน": "Heat watch", "ทางไกล: อุณหภูมิ แบต ปั๊ม โหมดหัวฉีด": "Long rides: temp, battery, pump, fuel mode", "จูนเครื่อง": "Tuning", "AFR O2 เวลาเปิดหัวฉีด องศาไฟจุดระเบิด คันเร่ง": "AFR, O2, injection, ignition, throttle", "มินิมอล": "Minimal", "รอบเครื่องกับเกียร์อย่างเดียว": "Just revs and gear", "แตะการ์ดเพื่อเลือก": "Tap a card to select it", "ย้ายไปก่อนหน้า": "Move earlier", "ย้ายไปถัดไป": "Move later", "ลบการ์ด": "Remove card", "เปลี่ยนขนาด": "Change size", "เต็ม": "Full", "ใส่ครบทุกการ์ดแล้ว": "Every card is already on the page", "ยังไม่มีการ์ด กด จัดหน้า เพื่อเพิ่ม": "No cards yet: tap Edit to add some", "หน้าปัด": "Dials", "เกียร์ · ไฟเตือนเปลี่ยนเกียร์": "Gear · shift light", "แถบ AFR": "AFR bar", "การ์ดข้อมูล": "Value tiles", "มุมเอียง · แรง G": "Lean · G-force", "(ซ่อนอยู่)": "(hidden)",
     "จัดหน้าได้เฉพาะตอนรถจอด (เดโมจะชะลอจอดให้)": "Editing only works when stopped (the demo slows to a stop for you)",
@@ -1245,6 +1250,7 @@ html.nospd .tabs { grid-template-columns: repeat(4, 1fr); }
     S.inj = decel ? rnd(0, .1) : clamp((1.15 + 2.9 * load) * ve + (wot ? .35 : 0) + rnd(-.04, .04), 0, 8);
     S.igt = S.gear === 0 ? 10 + rnd(-1, 1) : clamp(14 + S.rpm / 1000 * 2.6 - S.map * .08 + rnd(-.5, .5), 8, 38);
     S.eot = gEot() + (racing ? R.t * .05 : 0); S.iat = gIat();
+    S.tpsv = clamp(.41 + S.tps * .0405 + rnd(-.01, .01), 0, 5); S.ectv = clamp(2.78 - (S.eot - 30) * .025, .3, 4.8);
     S.batt = clamp((S.rpm > 3000 ? 14.0 : 13.1) + rnd(-.1, .1), 11.5, 14.8);
     // peaks
     const vs = S.speed * (1 + cal / 100);
@@ -1269,7 +1275,7 @@ html.nospd .tabs { grid-template-columns: repeat(4, 1fr); }
     }
     // histories
     if (ticks % 2 === 0) for (const k of GK) { G[k].push(S[k]); if (G[k].length > 150) G[k].shift(); }
-    if (ticks % 5 === 0) for (const k of HK) { H[k].push(k === "speed" ? vs : S[k]); if (H[k].length > 48) H[k].shift(); }
+    if (ticks % 5 === 0) for (const k of HK) { H[k].push(k === "speed" ? vs : k === "trim" ? S.trim || 0 : S[k]); if (H[k].length > 48) H[k].shift(); }
     statTick();
     if (rec.on) recRow();
   }
@@ -1344,7 +1350,7 @@ html.nospd .tabs { grid-template-columns: repeat(4, 1fr); }
   const GT = []; // G-ball trail
   resetPeaks();
   const GK = ["rpm", "tps", "afr", "o2", "igt", "lean"], G = {}; GK.forEach(k => G[k] = []);
-  const HK = ["rpm", "speed", "tps", "map", "igt", "inj", "afr", "o2", "eot", "iat", "batt"], H = {}; HK.forEach(k => H[k] = []);
+  const HK = ["rpm", "speed", "tps", "map", "igt", "inj", "afr", "o2", "eot", "iat", "batt", "trim", "tpsv", "ectv"], H = {}; HK.forEach(k => H[k] = []);
 
   // ---------- dials ----------
   const CX = 100, CY = 94, RR = 82, A0 = 135, SW = 270, RED = 9000;
@@ -1745,6 +1751,15 @@ html.nospd .tabs { grid-template-columns: repeat(4, 1fr); }
       lab: s => afrSrc !== "wb" ? { ok: "ปกติ", warn: "ระวัง", crit: "เตือน", dim: "–" }[s] : LABEL[s] },
     o2: { label: "O2 Sensor", unit: "V", f: () => S.o2.toFixed(2), info: "o2v" },
     eot: { label: "อุณหภูมิเครื่อง", unit: "°C", f: () => S.eot.toFixed(0), st: () => stEot(S.eot) },
+    // MAP / IAT: only some ECUs send them (the Wave 110i does not: its table 0x17 has FF there); the board page shows "–" then
+    map: { label: "แรงดันไอดี (MAP)", unit: "kPa", f: () => S.map.toFixed(0) },
+    iat: { label: "อุณหภูมิไอดี (IAT)", unit: "°C", f: () => S.iat.toFixed(0) },
+    // fuel trim: what the ECU adds (+) or takes away (-) on the O2 sensor, closed loop only (O2 table byte 1 on the board)
+    trim: { label: "ชดเชยน้ำมัน (fuel trim)", unit: "%", f: () => S.trim == null ? "–" : (S.trim > 0.5 ? "+" : "") + S.trim.toFixed(0),
+      st: () => S.trim == null ? "dim" : Math.abs(S.trim) >= 10 ? "warn" : "ok", lab: s => s === "dim" ? "–" : s === "warn" ? (S.trim > 0 ? "บางมาก" : "หนามาก") : S.trim > 2 ? "เติม" : S.trim < -2 ? "ลด" : "ปกติ" },
+    // sensor signal volts, for checking a sensor or its wiring (0 V or 5 V flat = wire open or shorted)
+    tpsv: { label: "ไฟเซนเซอร์คันเร่ง (TPS)", unit: "V", f: () => S.tpsv.toFixed(2), st: () => S.tpsv < .2 || S.tpsv > 4.8 ? "crit" : "ok", lab: s => s === "ok" ? "ปกติ" : "เช็กสาย" },
+    ectv: { label: "ไฟเซนเซอร์อุณหภูมิ", unit: "V", f: () => S.ectv.toFixed(2), st: () => S.ectv < .2 || S.ectv > 4.8 ? "crit" : "ok", lab: s => s === "ok" ? "ปกติ" : "เช็กสาย" },
     batt: { label: "แบตเตอรี่", unit: "V", f: () => S.batt.toFixed(1), st: () => stBatt(S.batt), lab: s => s === "ok" ? "ปกติ" : S.batt >= 14.8 ? "สูง" : "ต่ำ" },
     loop: { label: "โหมดหัวฉีด", unit: "", f: () => LOOP[S.loop][0], sub: () => S.loop !== "open" ? LOOP[S.loop][1] : S.rpm < 300 ? "เครื่องยังไม่ติด" : S.tps > 70 ? "บิดสุด เติมน้ำมันหนา" : S.eot < 50 ? "เครื่องเย็น เติมน้ำมันเผื่อ" : "O2 ยังไม่พร้อม ใช้ค่าตั้งต้น", nospark: true, info: "loop" }   // why open loop: engine off, full throttle, cold, or O2 not ready
   };
@@ -1822,7 +1837,7 @@ html.nospd .tabs { grid-template-columns: repeat(4, 1fr); }
   const tlooks = k => k === "pump" && TILE.pump ? ["spark", ...PUMPLK] : k === "loop" ? ["spark", ...LOOPLK] : TILE[k] && !TILE[k].nospark && SR[k] ? ["spark", "g", ...FACES, ...fxFor(k)] : ["spark"];   // + faces made for this reading (FX)
   const saveTcfg = () => { try { localStorage.setItem("tg-tiles", JSON.stringify(TCFG)); } catch (e) {} };
   const TDEC = { rpm: 0, speed: 0, tps: 0, igt: 1, inj: 2, afr: 1, o2: 2, eot: 0, batt: 1 };          // decimals for the low/high/avg line
-  const TEPS = { rpm: 120, speed: 2, tps: 2, igt: .8, inj: .08, afr: .15, o2: .08, eot: .5, batt: .08 }; // change over ~2.5 s that counts as a trend
+  const TEPS = { rpm: 120, speed: 2, tps: 2, igt: .8, inj: .08, afr: .15, o2: .08, eot: .5, iat: .5, map: 2, batt: .08, trim: 1, tpsv: .05, ectv: .03 }; // change over ~2.5 s that counts as a trend
   const tfmt = (k, v) => k === "rpm" ? n0(v) : v.toFixed(TDEC[k] ?? 1);
   // low / high / average since the page opened (or since "start over"), only while the ECU answers
   const TST = {};
@@ -1980,10 +1995,12 @@ html.nospd .tabs { grid-template-columns: repeat(4, 1fr); }
     ln.style.stroke = `url(#${sv._id})`; ar.style.fill = `url(#${sv._id})`;
   }
   // ---------- tile layout (add / hide / reorder, saved on this phone) ----------
-  const DEF = { r: ["igt", "inj", "loop", "pump"], t: ["rpm", "tps", "igt", "inj", "afr", "o2", "eot", "batt", "loop"] };   // no MAP / IAT: the Wave 110i ECU sends neither
+  const DEF = { r: ["igt", "inj", "loop", "pump"], t: ["rpm", "eot", "batt", "tps", "afr", "loop", "trim", "inj", "igt", "o2", "map", "iat", "tpsv", "ectv"] };   // sensor tab: every reading, most important first (owner 2026-12-18); MAP / IAT show "–" on the Wave 110i
   const LAY = { r: DEF.r.slice(), t: DEF.t.slice() }, TEL = { r: "ride-tiles", t: "tune-tiles" };
   try { const j = JSON.parse(localStorage.getItem("tg-layout") || "null"); if (j) for (const g of ["r", "t"]) if (Array.isArray(j[g])) LAY[g] = j[g].filter((k, i, a) => TILE[k] && a.indexOf(k) === i); } catch (e) {}
   LAY.t = LAY.t.filter(k => k !== "speed");   // speed lives on the ride tab dial, not in the sensor tiles
+  // once per screen setup (the flag syncs with the layout): the sensor tab switches to the full ordered list of 2026-12-18
+  try { if (!localStorage.getItem("tg-tiles-v2")) { LAY.t = DEF.t.slice(); localStorage.setItem("tg-tiles-v2", "1"); localStorage.setItem("tg-layout", JSON.stringify(LAY)); } } catch (e) {}
   const saveLay = () => { try { localStorage.setItem("tg-layout", JSON.stringify(LAY)); } catch (e) {} };
   function edBtn(g) {
     const b = document.querySelector(`[data-ed="${g}"]`);
@@ -2010,6 +2027,11 @@ html.nospd .tabs { grid-template-columns: repeat(4, 1fr); }
     speed: { label: "ความเร็ว", u: "km/h", lo: 0, hi: 140, z: [], v: () => S.speed * (1 + cal / 100), t: v => v.toFixed(0) },
     igt: { label: "องศาไฟจุดระเบิด", u: "° BTDC", lo: 0, hi: 40, z: [], v: () => S.igt, t: v => v.toFixed(1) },
     inj: { label: "เวลาเปิดหัวฉีด", u: "ms", lo: 0, hi: 8, z: [], v: () => S.inj, t: v => v.toFixed(2) },
+    map: { label: "แรงดันไอดี (MAP)", u: "kPa", lo: 0, hi: 110, z: [], v: () => S.map, t: v => v.toFixed(0), nd: () => !!window.ECU && !window.ECU.hasMap },
+    iat: { label: "อุณหภูมิไอดี (IAT)", u: "°C", lo: 0, hi: 80, z: [], v: () => S.iat, t: v => v.toFixed(0), nd: () => !!window.ECU && !window.ECU.hasIat },
+    trim: { label: "ชดเชยน้ำมัน", u: "%", lo: -25, hi: 25, z: [[-25, -10, "zw"], [10, 25, "zw"]], v: () => S.trim || 0, t: v => (v > .5 ? "+" : "") + v.toFixed(0), nd: () => S.trim == null },
+    tpsv: { label: "ไฟเซนเซอร์คันเร่ง", u: "V", lo: 0, hi: 5, z: [], v: () => S.tpsv, t: v => v.toFixed(2) },
+    ectv: { label: "ไฟเซนเซอร์อุณหภูมิ", u: "V", lo: 0, hi: 5, z: [], v: () => S.ectv, t: v => v.toFixed(2) },
     o2: { label: "O2 Sensor", u: "V", lo: 0, hi: 1, z: [], v: () => S.o2, t: v => v.toFixed(2), nd: () => !!window.ECU && !(window.ECU.o && window.ECU.o.length && window.ECU.o[0] <= 61) }
   };
   if (NOSPD) delete SR.speed;                 // Lite over Wi-Fi: no road speed
@@ -2965,6 +2987,7 @@ html.nospd .tabs { grid-template-columns: repeat(4, 1fr); }
     const need = race ? (en ? "timing needs speed from the phone's GPS" : "จับเวลาต้องใช้ความเร็วจาก GPS ของมือถือ") : (en ? "no speed" : "ยังไม่มีความเร็ว");
     if (window.TG_NOGPS) return en ? `No GPS on the Wi-Fi page — ${need}: open the Bluetooth app` : `หน้า Wi-Fi ไม่มี GPS — ${need} เปิดในแอปบลูทูธ`;
     const G = window.TGGPS || {};
+    if (G.src !== "phone" && G.state !== "denied" && G.state !== "none") return (en ? "No GPS yet — " : "ยังไม่มี GPS — ") + need.replace(" ของมือถือ", "").replace("the phone's GPS", "GPS") + (en ? " · connect the gauge first" : " · เชื่อมต่อเกจก่อน");   // the gauge's module, or not known yet
     return (en ? "No GPS — " : "ไม่มี GPS — ") + need + " · " + (G.err || (en ? "turn the phone's Location on and allow this app to use it" : "เปิด Location ของมือถือ และอนุญาตให้แอปใช้ตำแหน่ง"));
   }
   function updateGps() {

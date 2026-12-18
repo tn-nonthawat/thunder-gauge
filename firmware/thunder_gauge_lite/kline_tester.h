@@ -1,8 +1,9 @@
 // K-Line link to the Honda ECU, shared by the Lite build (thunder_gauge_lite) and the full build (gauge_live).
 // Keep the two copies identical: edit firmware/thunder_gauge_lite/kline_tester.h and copy it over.
 // The UI is the dashboard (/api/live) and the "ทดสอบ K-Line" card on the system tab (/api/* test calls).
-// READ ONLY: sends only the Honda wake/init frames, "read table" requests (72 05 71 <table>) and
-// "read fault code page" requests (72 05 73/74 <page>). Never writes, never clears codes.
+// Sends only the Honda wake/init frames, "read table" requests (72 05 71 <table>), "read fault code page"
+// requests (72 05 73/74 <page>) and, on the owner's press only, "clear fault codes" (72 05 60 <memory>, apiDtcClear).
+// Never writes the ECU's program or maps.
 // K-Line module: module RX <- GPIO21, module TX -> GPIO20, 10400 bps.
 // The Lite build uses UART1; the full build uses UART0 (GPS has UART1): define KL_SERIAL before including.
 // Backup wake: NPN 2N3904, base <- 4.7k <- GPIO8, collector -> K-Line, emitter -> GND.
@@ -20,7 +21,10 @@
 extern TG_SERVER_T server;
 extern bool fsOk;
 
-const int KL_RX = 20, KL_TX = 21, WAKE_NPN = 8;
+#ifndef KL_RX_PIN
+#define KL_RX_PIN 20            // a board with a damaged GPIO20 defines another pin before including this file
+#endif
+const int KL_RX = KL_RX_PIN, KL_TX = 21, WAKE_NPN = 8;
 const uint32_t KL_BAUD = 10400;
 const char* LOG_FILE = "/kline_log.txt";
 bool awake = false;
@@ -223,7 +227,7 @@ void apiRead() {
 // Fault codes, read only. Query 0x74 = current codes, 0x73 = stored codes, pages 1..11
 // (frame layout per oJudgeStore/SmartGauge_for_Honda): request 72 05 <q> <page> <cs>,
 // answer 02 <len> <q> <page> <status> <main sub> <main sub> <main sub> <cs>. main 00/FF = empty slot.
-// Codes print as main-sub, e.g. 7-1. The clear command (0x60) is deliberately not implemented.
+// Codes print as main-sub, e.g. 7-1. Clearing them is apiDtcClear below (0x60, engine stopped only).
 int readDtcPage(uint8_t q, uint8_t page, uint8_t* r, int cap) {
   uint8_t f[5] = {0x72, 0x05, q, page, 0}; f[4] = cks(f, 4);
   drain(); KL_SERIAL.write(f, 5); KL_SERIAL.flush();
@@ -256,6 +260,44 @@ void apiDtc() {   // one blocking call; it does not pause the background reads l
   }
   body += String("],\"ok\":") + (answered ? "true" : "false") + ",\"pages\":" + answered + "}";
   sendJson(body);
+}
+
+// Clear fault codes (added 2026-12-17, owner's decision): the only frame here that changes anything in the ECU,
+// and only its stored fault-code list, not its program or maps. Request 72 05 60 <memory 1..3> <cs> for each
+// memory; answer <hdr> 05 60 <status> <cs>, status 00 = cleared, 01 = still busy (ask again, up to 5 s).
+// Protocol facts from oJudgeStore/SmartGauge_for_Honda (no code copied). POST only, and refused while the
+// engine runs: rpm (bytes 0-1 of the engine table) must be 0 in a reading less than 2 s old.
+int clearDtcMem(uint8_t mem) {          // ECU status byte, or -1 for no/bad answer
+  uint8_t f[5] = {0x72, 0x05, 0x60, mem, 0}; f[4] = cks(f, 4);
+  drain(); KL_SERIAL.write(f, 5); KL_SERIAL.flush();
+  uint8_t e[5]; int got = 0; uint32_t t = millis();
+  while (got < 5 && millis() - t < 80) if (KL_SERIAL.available()) e[got++] = KL_SERIAL.read();
+  if (got < 5) return -1;
+  uint8_t r[16]; int n = readReply(r, sizeof r, 500);
+  if (n != 5 || !sumOk(r, n) || r[2] != 0x60) { logLine("  ลบรหัส ช่อง " + String(mem) + " คำตอบแปลก: " + (n > 0 ? hexs(r, n) : String("ไม่ตอบ"))); return -1; }
+  return r[3];
+}
+void apiDtcClear() {
+  lastApi = millis();                    // background reads stay off the line meanwhile
+  if (!awake) awake = wakeAuto(false);
+  if (!awake) { sendJson("{\"ok\":false,\"err\":\"ECU ไม่ตอบ\"}"); return; }
+  if (liveLen < 2 || millis() - liveAt > 2000) { sendJson("{\"ok\":false,\"err\":\"ยังอ่านรอบเครื่องไม่ได้ ลองใหม่อีกครั้ง\"}"); return; }
+  if (liveData[0] || liveData[1]) { sendJson("{\"ok\":false,\"err\":\"ดับเครื่องก่อน (เปิดกุญแจไว้)\"}"); return; }
+  logLine("ลบรหัสปัญหาใน ECU (เจ้าของกดเอง)");
+  for (uint8_t mem = 1; mem <= 3; mem++) {
+    int st = -1; uint32_t t0 = millis();
+    do {
+      st = clearDtcMem(mem);
+      if (st == 1) delay(100);
+    } while (st == 1 && millis() - t0 < 5000);
+    lastApi = millis();
+    if (st != 0) {
+      logLine("  ✗ ลบรหัส ช่อง " + String(mem) + (st < 0 ? " ไม่สำเร็จ" : " ECU ตอบสถานะ " + String(st)));
+      sendJson("{\"ok\":false,\"err\":\"ECU ไม่ยอมลบ (ช่อง " + String(mem) + ")\"}"); return;
+    }
+    logLine("  ✓ ลบรหัส ช่อง " + String(mem) + " แล้ว");
+  }
+  sendJson("{\"ok\":true}");
 }
 
 // Table scan, behind the "add a bike model" button on the system tab: wakes the ECU if needed, then asks for
@@ -333,6 +375,7 @@ void klineBegin() {
   server.on("/api/read", apiRead);
   server.on("/api/live", apiLive);
   server.on("/api/dtc", apiDtc);
+  server.on("/api/dtc/clear", HTTP_POST, apiDtcClear);
   server.on("/api/scan", apiScan);
   server.on("/api/scanlast", apiScanLast);
   server.on("/api/log", apiLog);
@@ -360,10 +403,13 @@ void klPickTables() {
   logLine(m);
 }
 
+const uint32_t KL_RETRY_MS = 2000, KL_HANDS_OFF_MS = 8000;   // pause between wake attempts; pause after a test call from the page
 void klineLoop() {
   static uint32_t lastKeep = 0, lastTry = 0; static uint8_t keepFails = 0;
   uint32_t now = millis();
-  if (now - lastApi < 30000) return;              // someone is testing by hand: stay out of the way
+  // someone is testing by hand: stay out of the way (lastApi 0 = no call yet; without that check the first wake waited
+  // the whole pause after every key-on)
+  if (lastApi && now - lastApi < KL_HANDS_OFF_MS) return;
   if (awake) {
     if (now - lastKeep < 200) return;           // ~5 readings a second for the dashboard
     lastKeep = now;
@@ -378,14 +424,14 @@ void klineLoop() {
       if (m >= 0) { memcpy(stData, o, min(m, 8)); stLen = min(m, 8); }
       return;
     }
-    if (++keepFails >= 3) { awake = false; keepFails = 0; lastTry = now; logLine("ECU หยุดตอบ (" + err + ") → จะลองปลุกใหม่ทุก 5 วินาที"); }
+    if (++keepFails >= 3) { awake = false; keepFails = 0; lastTry = now - KL_RETRY_MS; logLine("ECU หยุดตอบ (" + err + ") → ปลุกใหม่ทันที แล้วลองซ้ำทุก 2 วินาที"); }
     return;
   }
-  if (now < 1500 || (bgTries && now - lastTry < 5000)) return;   // give the ECU a moment after key-on
+  if (now < 1500 || (bgTries && now - lastTry < KL_RETRY_MS)) return;   // give the ECU a moment after key-on
   lastTry = now; bgTries++;
   quiet = bgTries > 1;                            // log the first attempt in full, later ones only on success
-  bool ok = wakeOnce(false, 70, 120) || wakeOnce(true, 70, 120);
+  bool ok = wakeOnce(false, 70, 120) || (bgTries % 3 == 1 && wakeOnce(true, 70, 120));   // transistor (rarely fitted) every 3rd time: each try blocks loop() ~0.3 s
   quiet = false;
   if (ok) { awake = true; logLine("✓ ปลุก ECU อัตโนมัติติด (ครั้งที่ " + String(bgTries) + ")"); klPickTables(); }
-  else if (bgTries == 1) logLine("ปลุกอัตโนมัติตอนเปิดเครื่องไม่ติด → จะลองซ้ำทุก 5 วินาที · ใช้การ์ดทดสอบ K-Line ในแท็บระบบได้");
+  else if (bgTries == 1) logLine("ปลุกอัตโนมัติตอนเปิดเครื่องไม่ติด → จะลองซ้ำทุก 2 วินาที · ใช้การ์ดทดสอบ K-Line ในแท็บระบบได้");
 }

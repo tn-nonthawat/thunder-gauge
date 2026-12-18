@@ -43,7 +43,7 @@ def patch(b, lite):
         assert b.count(old) == 1, (old[:70], b.count(old))
         b = b.replace(old, new_)
 
-    # no sample runs, no sample fault codes (codes are not read from the ECU yet), no "clear codes" (read-only box)
+    # no sample runs, no sample fault codes; "clear codes" goes to the box (/api/dtc/clear, engine stopped only)
     i = b.index('  let history = ['); k = b.index('  ];', i) + 4
     b = b[:i] + '  let history = [];' + b[k:]
     i = b.index('  let codes = ['); k = b.index('  ];', i) + 4
@@ -77,15 +77,27 @@ def patch(b, lite):
       if (!j.ok) { dtcState = "fail"; codes = []; curCodes = []; }
       else { dtcState = "ok"; codes = (j.mem || []).map(dtcRow); curCodes = (j.cur || []).map(dtcRow); }
     }).catch(() => { dtcState = "fail"; }).then(() => { renderCodes(); paintMil(); });
+  };
+  // clear: the box refuses too while the engine runs (rpm > 0); the page checks first so the owner gets a clear message
+  window.__dtcClear = function () {
+    const ca = $("clear-area"), say = (th, en) => { ca.innerHTML = `<p class="toast">${lang === "en" ? en : th}</p>`; setTimeout(() => { if (!$("clear-yes")) clearBtn(); }, 6000); };
+    if (S.rpm > 0) { say("ดับเครื่องก่อน (เปิดกุญแจไว้) แล้วกดลบอีกครั้ง", "Stop the engine first (key on), then clear again"); return; }
+    ca.innerHTML = `<p class="toast">${lang === "en" ? "Clearing codes…" : "กำลังลบรหัส…"}</p>`;
+    fetch("/api/dtc/clear", { method: "POST", cache: "no-store" }).then(r => r.json()).then(j => {
+      if (j.ok) say("ลบรหัสแล้ว ✓ ถ้ายังไม่ได้แก้ต้นเหตุ รหัสจะกลับมา", "Codes cleared ✓ If the cause isn't fixed, they will come back");
+      else say("✗ ลบไม่สำเร็จ: " + (j.err || ""), "✗ Could not clear: " + (j.err || ""));
+    }).catch(() => say("✗ ลบไม่สำเร็จ: ติดต่อเกจไม่ได้", "✗ Could not clear: no link to the gauge")).then(() => window.__dtcRead());
   };"""
     b = b[:i] + dtc_js + b[k:]
     brep("""'<li style="display:block;color:var(--dim)">' + T("ไม่มีรหัสในประวัติ") + '</li>'""",
          """'<li style="display:block;color:var(--dim)">' + dtcEmpty() + '</li>'""")
     brep('  function clearBtn() { $("clear-area").innerHTML = `',
-         '  function clearBtn() { $("clear-area").innerHTML = `<button class="btn" id="dtc-read" type="button">${lang === "en" ? "Read codes again" : "อ่านรหัสอีกครั้ง"}</button>`; return; $("clear-area").innerHTML = `')
+         '  function clearBtn() { $("clear-area").innerHTML = `<button class="btn" id="dtc-read" type="button">${lang === "en" ? "Read codes again" : "อ่านรหัสอีกครั้ง"}</button> <button class="btn danger" id="clear" type="button">${T("ลบรหัสในประวัติ")}</button>`; return; $("clear-area").innerHTML = `')
+    brep('    else if (id === "clear-yes") { codes = []; renderCodes(); $("clear-area").innerHTML = `<p class="toast">${T("ลบรหัสแล้ว (จำลอง)")}</p>`; }',
+         '    else if (id === "clear-yes") window.__dtcClear();')
     brep('    else if (id === "clear-no") clearBtn();', '    else if (id === "clear-no") clearBtn();' + NL + '    else if (id === "dtc-read") window.__dtcRead();')
     brep('<p class="note">ความหมายรหัสเป็นแนวทางจากระบบ PGM-FI ของ Honda ควรจดรหัสและแก้ต้นเหตุก่อนลบ</p>',
-         '<p class="note">ความหมายรหัสเป็นแนวทางจากระบบ PGM-FI ของ Honda · กล่องนี้อ่านอย่างเดียว ไม่ลบรหัส ให้จดรหัสแล้วแก้ต้นเหตุ</p>')
+         '<p class="note">ความหมายรหัสเป็นแนวทางจากระบบ PGM-FI ของ Honda · ลบรหัสได้ตอนดับเครื่อง (เปิดกุญแจ) ควรจดรหัสแล้วแก้ต้นเหตุก่อน ไม่อย่างนั้นรหัสจะกลับมา</p>')
 
     # step(): the board version runs liveStep() instead of the simulation.
     tail_a = b.index('    // peaks' + NL); tail_z = b.index('    if (rec.on) recRow();' + NL, tail_a)
@@ -98,11 +110,12 @@ def patch(b, lite):
         if (L.mpu) { S.lean = clamp(L.roll, -60, 60); S.glat = clamp(L.ay, -1.5, 1.5); S.glong = clamp(L.ax, -1.5, 1.5); }
         return !!L.mpu;
       }
-      const ZERO = ["speed", "rpm", "tps", "map", "eot", "iat", "batt", "inj", "igt", "afr", "o2", "lean", "glat", "glong"];
+      const ZERO = ["speed", "rpm", "tps", "map", "eot", "iat", "batt", "inj", "igt", "afr", "o2", "lean", "glat", "glong", "tpsv", "ectv"];
       function liveStep() {
         ticks++;
         if (!(window.ECU && ECU.on)) {
           for (const k of ZERO) S[k] = 0;
+          S.trim = null;
           liveMotion();
           S.gear = 0; S.loop = "closed";
           if (R.state === "run") { R.state = "idle"; raceButtons(); }
@@ -127,6 +140,8 @@ def patch(b, lite):
         let eot = d[5] - 40; if (ff(5) && !ff(9) && w17) eot = d[9] - 40;   // Air Blade 125 (table 0x17): its coolant temperature is in byte 9
         const v = { rpm: u16(0), tps: d[3] / 1.6, eot, inj: u16(L.i) / 200, igt: d[L.g] / 2 - 64, batt: d[L.b] / 10, map: !w17 && !ff(9) ? d[9] : 0, iat: ff(7) ? 0 : d[7] - 40, speed: 0 };
         const lim = { rpm: [0, 12000], tps: [0, 100.5], eot: [-30, 150], iat: [-30, 120], map: [0, 120], batt: [6, 16.5], speed: [0, 0], inj: [0, 25], igt: [-20, 60] };
+        ECU.hasIat = !ff(7) && v.iat >= lim.iat[0] && v.iat <= lim.iat[1]; ECU.hasMap = !w17 && !ff(9) && v.map > 0 && v.map <= lim.map[1];   // MAP/IAT tiles: "–" unless this ECU sends them
+        S.tpsv = ff(2) ? 0 : d[2] / 51; S.ectv = ff(4) ? 0 : d[4] / 51;   // sensor signal volts (5 V / 255), bytes 2 and 4 in every Honda table
         for (const k in v) S[k] = v[k] >= lim[k][0] && v[k] <= lim[k][1] ? (k === "tps" ? Math.min(100, v[k]) : v[k]) : 0;
         S.lean = 0; S.glat = 0;
         const mpu = liveMotion();
@@ -167,14 +182,14 @@ def patch(b, lite):
     # tiles: no ECU (or a value the box does not read yet: AFR, O2, injection mode) = no status chip, no verdict text
     brep('      el.querySelector(".v").textContent = T(t.f());' + NL + '      if (t.st) {',
          '      const o2ok = ECU.on && ECU.o && ECU.o.length >= 2 && ECU.o[0] <= 61 && afrSrc !== "wb";' + NL +
-         '      const nd = BOARD && (!ECU.on || ((k === "afr" || k === "o2") && !o2ok) || (k === "loop" && !(ECU.o && ECU.o.length >= 2)) || (k === "pump" && !(ECU.s && ECU.s.length >= 5)) || k === "map" || k === "iat");' + NL +
+         '      const nd = BOARD && (!ECU.on || ((k === "afr" || k === "o2") && !o2ok) || (k === "loop" && !(ECU.o && ECU.o.length >= 2)) || (k === "pump" && !(ECU.s && ECU.s.length >= 5)) || (k === "map" && !ECU.hasMap) || (k === "iat" && !ECU.hasIat));' + NL +
          '      el.querySelector(".v").textContent = nd && (k === "afr" || k === "o2" || k === "loop" || k === "map" || k === "iat" || k === "pump") ? "–" : T(t.f());' + NL +
          '      if (t.st && nd) { const c = el.querySelector(".chip"); c.className = "chip dim"; c.textContent = "–"; }' + NL +
          '      else if (t.st) {')
     brep('      const sb = el.querySelector(".sub"); if (t.sub && sb) sb.textContent = T(t.sub());',
          '      const sb = el.querySelector(".sub"); if (t.sub && sb) sb.textContent = nd ? "" : T(t.sub());')
     brep('<b>ไฟเตือนเครื่องดับ</b><span>ไม่มีรหัสปัญหาปัจจุบัน</span>', '<b id="dtc-mil">ไฟเตือนเครื่อง</b><span id="dtc-cur">กำลังอ่านรหัสจาก ECU…</span>')
-    brep('<div id="clear-area"><button class="btn danger" id="clear" type="button">ลบรหัสในประวัติ</button></div>', '<div id="clear-area"><button class="btn" id="dtc-read" type="button">อ่านรหัสอีกครั้ง</button></div>')
+    brep('<div id="clear-area"><button class="btn danger" id="clear" type="button">ลบรหัสในประวัติ</button></div>', '<div id="clear-area"><button class="btn" id="dtc-read" type="button">อ่านรหัสอีกครั้ง</button> <button class="btn danger" id="clear" type="button">ลบรหัสในประวัติ</button></div>')
     # ride tab AFR card: the box does not read O2/AFR yet, so no marker and no rich/lean verdict
     brep('      $("afr-src").textContent = wb ? "Wideband" : T("O2 เดิม · ประมาณ");',
          '      $("afr-src").textContent = wb ? "Wideband" : T("O2 เดิม · ประมาณ");' + NL +
@@ -222,11 +237,10 @@ def patch(b, lite):
     # fuel pump tile (table D1 byte 4: 01 running, 00 stopped), added to the sensor tab
     brep('    loop: { label: "โหมดหัวฉีด",',
          '    pump: { label: "ปั๊มติ๊ก", unit: "", f: () => S.pump ? "ทำงาน" : "หยุด", nospark: true },' + NL + '    loop: { label: "โหมดหัวฉีด",')
-    brep('"eot", "batt", "loop"] };', '"eot", "batt", "loop", "pump"] };')
+    brep('"afr", "loop", "trim",', '"afr", "loop", "pump", "trim",')   # pump goes right after the injection mode
     # Lite default layout, set by the user on the bike 2026-11-10 (no speed / MAP / IAT tiles: this ECU has none)
     # updated 2026-11-14 to the owner's screen: ride tab IGT, INJ, injection mode, pump (then the engine overview card)
-    if lite: brep('  const DEF = { r: ["igt", "inj", "loop", "pump"], t: ["rpm", "tps", "igt", "inj", "afr", "o2", "eot", "batt", "loop", "pump"] };',
-                  '  const DEF = { r: ["igt", "inj", "loop", "pump"], t: ["rpm", "tps", "igt", "inj", "o2", "eot", "batt", "loop", "afr", "pump"] };')
+    # (2026-12-18: the sensor-tab order is now set in the demo's DEF for both builds)
     brep('  const saveLay = () => {',
          '  try { if (!localStorage.getItem("tg-pump-tile")) { if (!LAY.t.includes("pump")) LAY.t.push("pump"); localStorage.setItem("tg-pump-tile", "1"); localStorage.setItem("tg-layout", JSON.stringify(LAY)); } } catch (e) {}' + NL +
          '  const saveLay = () => {')
@@ -245,7 +259,7 @@ def patch(b, lite):
     # the board's system tab gets a K-Line wake/read test card
     # (it talks to /api/* on the box; it does not exist on the claude.ai demo page)
     # English for the board-only text (firmware card, K-Line test card, system notes)
-    brep('"ภาษา": "Language",', '"ภาษา": "Language", ' + '"อัปเดตเฟิร์มแวร์": "Firmware update", "อัปโปรแกรมใหม่ลงกล่องผ่าน Wi-Fi ได้เลย ไม่ต้องถอดกล่องหรือต่อสาย · ดาวน์โหลดไฟล์ .bin ล่าสุดจาก GitHub (Releases) ลงมือถือก่อน แล้วกดปุ่มด้านล่าง · เฟิร์มแวร์ที่ใช้อยู่:": "Load new firmware onto the box over Wi-Fi, no need to remove it or run a cable · Download the latest .bin from GitHub (Releases) to your phone first, then tap the button below · Current firmware:", "ตั้งค่าเกจ": "Gauge setup", "ชื่อเกจ ภาษา ชื่อและรหัสผ่าน Wi-Fi ของกล่อง และเช็คการต่อสาย K-Line · ค่าพวกนี้เก็บไว้ในกล่อง ใช้กับทุกมือถือ · ถ้าเปลี่ยน Wi-Fi กล่องจะรีสตาร์ท ให้มือถือต่อ Wi-Fi ใหม่": "Gauge name, language, Wi-Fi name and password of the box, and a K-Line wiring check · Stored in the box, so they apply to every phone · Changing the Wi-Fi restarts the box; reconnect your phone to the new Wi-Fi", "เปิดตัวช่วยตั้งค่า": "Open setup wizard", "ความหมายรหัสเป็นแนวทางจากระบบ PGM-FI ของ Honda · กล่องนี้อ่านอย่างเดียว ไม่ลบรหัส ให้จดรหัสแล้วแก้ต้นเหตุ": "Code meanings follow Honda PGM-FI as a guide · This gauge only reads, it never clears codes. Note the code and fix the cause.", "ตาราง D1 (สถานะสวิตช์ · กำลังทดสอบ): เปิดกุญแจรอปั๊มหยุด แล้วเข้าเกียร์ออกเกียร์ ดูว่าไบต์ไหนเปลี่ยน": "Table D1 (switch status · testing): key on, wait for the pump to stop, then shift in and out of neutral and see which byte changes", "ทดสอบ K-Line": "K-Line test", "อ่านอย่างเดียว": "Read only", "การ์ดนี้ขึ้นเพราะบอร์ดปลุก ECU ไม่ติด ถ้า ECU ตอบปกติ การ์ดจะไม่แสดง": "This card shows because the board could not wake the ECU. When the ECU answers it stays hidden.", "บิดกุญแจ ยังไม่ต้องสตาร์ท แล้วกด \\"ปลุก ECU\\" · ส่งแค่คำสั่งปลุกและขออ่านข้อมูล ไม่เขียนอะไรลงกล่อง": "Turn the key on without starting, then tap \\"Wake ECU\\" · Only wake and read requests are sent, nothing is written to the ECU", "สาย K-Line": "K-Line wire", "ยังไม่ได้ปลุก": "Not woken yet", "ปลุก ECU": "Wake ECU", "ผ่านโมดูล": "Via module", "ทรานซิสเตอร์": "Transistor", "ตารางที่จะอ่าน": "Table to read", "0x17 · ค่าหลัก (Wave 110i)": "0x17 · main values (Wave 110i)", "0x00 · รหัสรุ่นกล่อง": "0x00 · ECU model code", "อ่าน 1 ครั้ง": "Read once", "อ่านต่อเนื่อง": "Read continuously", "ลองบิดคันเร่งหรือสตาร์ทเครื่อง ไบต์ที่เปลี่ยนจะเป็นสีเหลือง": "Try the throttle or start the engine; bytes that change turn yellow", "ไบต์": "Byte", "คู่ ×256": "Pair ×256", "คัดลอกผลทั้งหมด": "Copy all results", "เช็คสายใหม่": "Check wire again", "ล้างบันทึก": "Clear log", ')
+    brep('"ภาษา": "Language",', '"ภาษา": "Language", ' + '"อัปเดตเฟิร์มแวร์": "Firmware update", "อัปโปรแกรมใหม่ลงกล่องผ่าน Wi-Fi ได้เลย ไม่ต้องถอดกล่องหรือต่อสาย · ดาวน์โหลดไฟล์ .bin ล่าสุดจาก GitHub (Releases) ลงมือถือก่อน แล้วกดปุ่มด้านล่าง · เฟิร์มแวร์ที่ใช้อยู่:": "Load new firmware onto the box over Wi-Fi, no need to remove it or run a cable · Download the latest .bin from GitHub (Releases) to your phone first, then tap the button below · Current firmware:", "ตั้งค่าเกจ": "Gauge setup", "ชื่อเกจ ภาษา ชื่อและรหัสผ่าน Wi-Fi ของกล่อง และเช็คการต่อสาย K-Line · ค่าพวกนี้เก็บไว้ในกล่อง ใช้กับทุกมือถือ · ถ้าเปลี่ยน Wi-Fi กล่องจะรีสตาร์ท ให้มือถือต่อ Wi-Fi ใหม่": "Gauge name, language, Wi-Fi name and password of the box, and a K-Line wiring check · Stored in the box, so they apply to every phone · Changing the Wi-Fi restarts the box; reconnect your phone to the new Wi-Fi", "เปิดตัวช่วยตั้งค่า": "Open setup wizard", "ความหมายรหัสเป็นแนวทางจากระบบ PGM-FI ของ Honda · ลบรหัสได้ตอนดับเครื่อง (เปิดกุญแจ) ควรจดรหัสแล้วแก้ต้นเหตุก่อน ไม่อย่างนั้นรหัสจะกลับมา": "Code meanings follow Honda PGM-FI as a guide · Codes can be cleared with the engine stopped (key on). Note the code and fix the cause first, or it will come back.", "ตาราง D1 (สถานะสวิตช์ · กำลังทดสอบ): เปิดกุญแจรอปั๊มหยุด แล้วเข้าเกียร์ออกเกียร์ ดูว่าไบต์ไหนเปลี่ยน": "Table D1 (switch status · testing): key on, wait for the pump to stop, then shift in and out of neutral and see which byte changes", "ทดสอบ K-Line": "K-Line test", "อ่านอย่างเดียว": "Read only", "การ์ดนี้ขึ้นเพราะบอร์ดปลุก ECU ไม่ติด ถ้า ECU ตอบปกติ การ์ดจะไม่แสดง": "This card shows because the board could not wake the ECU. When the ECU answers it stays hidden.", "บิดกุญแจ ยังไม่ต้องสตาร์ท แล้วกด \\"ปลุก ECU\\" · ส่งแค่คำสั่งปลุกและขออ่านข้อมูล ไม่เขียนอะไรลงกล่อง": "Turn the key on without starting, then tap \\"Wake ECU\\" · Only wake and read requests are sent, nothing is written to the ECU", "สาย K-Line": "K-Line wire", "ยังไม่ได้ปลุก": "Not woken yet", "ปลุก ECU": "Wake ECU", "ผ่านโมดูล": "Via module", "ทรานซิสเตอร์": "Transistor", "ตารางที่จะอ่าน": "Table to read", "0x17 · ค่าหลัก (Wave 110i)": "0x17 · main values (Wave 110i)", "0x00 · รหัสรุ่นกล่อง": "0x00 · ECU model code", "อ่าน 1 ครั้ง": "Read once", "อ่านต่อเนื่อง": "Read continuously", "ลองบิดคันเร่งหรือสตาร์ทเครื่อง ไบต์ที่เปลี่ยนจะเป็นสีเหลือง": "Try the throttle or start the engine; bytes that change turn yellow", "ไบต์": "Byte", "คู่ ×256": "Pair ×256", "คัดลอกผลทั้งหมด": "Copy all results", "เช็คสายใหม่": "Check wire again", "ล้างบันทึก": "Clear log", ')
     card = open(os.path.join(here, 'kline_card.html'), encoding='utf-8').read()
     kjs = open(os.path.join(here, 'kline_card.js'), encoding='utf-8').read()
     NL = chr(10)

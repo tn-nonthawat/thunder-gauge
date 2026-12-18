@@ -47,7 +47,8 @@
     var awake = !!dv.getUint8(i++), age = dv.getUint16(i, true); i += 2;
     var lt = dv.getUint8(i++), ot = dv.getUint8(i++);
     function rd() { var n = dv.getUint8(i++), a = []; for (var k = 0; k < n && i < dv.byteLength; k++) a.push(dv.getUint8(i++)); return a; }
-    var d = rd(), o = rd(), s = rd();
+    var d = rd(), o = rd(), s = rd(), g = i < dv.byteLength ? rd() : null;   // g: the gauge's own GPS (firmware from 2026-12-14)
+    if (g && g.length >= 4) gaugeGps(g);
     T.live = { awake: awake, age: age, lt: lt, ot: ot, d: d, o: o, s: s }; T.liveAt = Date.now();
   }
 
@@ -214,7 +215,7 @@
     var tries = 0;
     (function again() {
       if (!wantOn || T.state === "on") return;
-      open().catch(function () { tries++; retryT = setTimeout(again, Math.min(10000, 1500 + tries * 1500)); });
+      open().catch(function () { tries++; retryT = setTimeout(again, Math.min(3000, tries * 500)); });
     })();
   }
   function useDevice(d) {
@@ -222,8 +223,7 @@
     dev = d; dev.addEventListener("gattserverdisconnected", lost);
   }
   T.connect = function () {                       // needs a tap (Chrome asks the user to pick the gauge)
-    startGps();
-    if (MOCK) return Promise.resolve();
+    if (MOCK) { startGps(); return Promise.resolve(); }
     if (!navigator.bluetooth) { setState("off", L("เบราว์เซอร์นี้ใช้บลูทูธไม่ได้ ใช้ Chrome บน Android", "This browser has no Bluetooth. Use Chrome on Android.")); return Promise.resolve(); }
     wantOn = true;
     return navigator.bluetooth.requestDevice({ filters: [{ services: [SVC] }] }).then(function (d) { useDevice(d); return open(); })
@@ -265,7 +265,7 @@
     navigator.wakeLock.request("screen").then(function (l) { lock = l; l.addEventListener("release", function () { lock = null; }); }).catch(function () {});
   }
   // The board takes one phone at a time. An app left open in the background (screen off, another app in front) lets go
-  // of the link after 30 s so another phone can connect, and takes it again when it is on screen. While riding the
+  // of the link after 5 min so another phone can connect, and takes it again when it is on screen. While riding the
   // screen stays on (wake lock), so the link is kept. Not during a firmware upload.
   var hideT = 0, parked = false;
   document.addEventListener("visibilitychange", function () {
@@ -276,7 +276,7 @@
         parked = true; wantOn = false; clearTimeout(retryT);
         try { dev.gatt.disconnect(); } catch (e) {}
         setState("off", L("พักการเชื่อมต่อไว้ตอนแอปไม่ได้เปิดอยู่ (ให้มือถือเครื่องอื่นต่อได้)", "Link paused while the app was in the background (so another phone can connect)"));
-      }, 30000);
+      }, 300000);
       return;
     }
     if (parked && dev) { parked = false; wantOn = true; setState("connecting", ""); open().catch(function () { lost(); }); }
@@ -316,11 +316,30 @@
     });
   };
 
-  // ---------------------------------------------------------------- the phone's GPS = road speed
+  // ---------------------------------------------------------------- road speed: the gauge's GPS module, else the phone's
+  // A gauge with a GPS module sends its speed with the live data; then the phone's GPS stays off (no location question,
+  // less battery), also while the module is still searching, so the speed never jumps between two sources. A gauge
+  // without one: the phone's GPS starts a few seconds after connecting. The last answer is remembered for the next start.
   // The board's page code reads window.LIVE (the full build's GPS/motion feed): on, kmh (-1 = none), fix, sats.
   var LIVE = window.LIVE = { on: false, mpu: false, kmh: -1, fix: -1, sats: -1, roll: 0, ax: 0, ay: 0, t: 0, acc: 0 };
   var G = window.TGGPS = { state: "off", err: "" };   // off | wait | ok | denied | none
-  var gpsWatch = null, lastFix = null;
+  var gpsWatch = null, lastFix = null, linkAt = 0, heard = false;   // heard: the gauge's module spoke on this link
+  G.src = ""; try { G.src = localStorage.getItem("tg-gps-src") || ""; } catch (e) {}   // "gauge" | "phone" | "" = not known yet
+  function setSrc(s) { if (G.src === s) return; G.src = s; try { localStorage.setItem("tg-gps-src", s); } catch (e) {} }
+  function gaugeGps(g) {
+    if (MOCK || !(g[0] & 1)) return;              // no module heard (yet)
+    if (G.src !== "gauge" || gpsWatch != null) { setSrc("gauge"); stopGps(); lastFix = null; LIVE.acc = 0; }
+    heard = true;
+    var ok = !!(g[0] & 2), v = (g[2] | (g[3] << 8)) / 10;
+    LIVE.on = true; LIVE.t = Date.now(); LIVE.sats = g[1]; LIVE.fix = ok ? 1 : 0;
+    LIVE.kmh = ok && v >= 1.5 ? v : 0;            // a module standing still reads a few tenths of km/h
+    if (G.state !== (ok ? "ok" : "wait")) gpsSet(ok ? "ok" : "wait", "");
+  }
+  T.on(function (s) { if (s === "on") { if (!linkAt) linkAt = Date.now(); } else { linkAt = 0; heard = false; } });
+  setInterval(function () {                       // connected for 5 s and no module in the live data: use the phone
+    if (MOCK || heard || !linkAt || Date.now() - linkAt < 5000 || gpsWatch != null || G.state === "denied" || G.state === "none") return;
+    setSrc("phone"); startGps();
+  }, 1000);
   function gpsSet(s, e) { G.state = s; if (e !== undefined) G.err = e; subs.forEach(function (f) { try { f(T.state); } catch (x) {} }); }
   function hav(a, b) {
     var R = 6371000, r = Math.PI / 180, dLa = (b.latitude - a.latitude) * r, dLo = (b.longitude - a.longitude) * r;
@@ -372,9 +391,9 @@
       }).catch(function () {});
     }, 250);
   }
-  // start at once (Chrome asks for location the first time); the app may reconnect Bluetooth by itself without a tap,
-  // so GPS must not wait for the connect button
-  if (MOCK) mockGps(); else startGps();
+  // a gauge known to have no module: start the phone's GPS at once (the app may reconnect Bluetooth by itself without a
+  // tap, so GPS must not wait for the connect button). Otherwise wait for the gauge to tell.
+  if (MOCK) mockGps(); else if (G.src === "phone") startGps();
 
   // ---------------------------------------------------------------- shared screen setup over the link
   // Same job as the board page's uiSync (mk_budget.py): the look/layout keys live on the board in /ui.json so
@@ -382,7 +401,7 @@
   // that is not possible, so the app starts with this phone's copy and, once connected, takes the board's copy
   // and reloads if it differs.
   (function uiSync() {   // named: ecu_board.py anchors on the page's own anonymous script
-    var KEYS = ["tg-app", "tg-cardcfg", "tg-cards", "tg-face", "tg-gearst", "tg-layout", "tg-looks", "tg-shift", "tg-side", "tg-sidest", "tg-slst", "tg-style", "tg-theme", "tg-tiles", "tg-lang", "tg-pump-tile"];
+    var KEYS = ["tg-app", "tg-cardcfg", "tg-cards", "tg-face", "tg-gearst", "tg-layout", "tg-looks", "tg-shift", "tg-side", "tg-sidest", "tg-slst", "tg-style", "tg-theme", "tg-tiles", "tg-lang", "tg-pump-tile", "tg-cyd", "tg-cyd-th", "tg-cyd-sens"];
     var ls; try { ls = window.localStorage; ls.getItem("tg-ui-ver"); } catch (e) { return; }
     var P = Storage.prototype, setI = P.setItem, remI = P.removeItem, ver = +(ls.getItem("tg-ui-ver") || 0), timer = 0, mute = false, last = "", synced = false;
     function snapOf(d) { var o = {}; KEYS.forEach(function (k) { if (typeof d[k] === "string") o[k] = d[k]; }); return o; }
@@ -476,7 +495,8 @@
     return [L("ยังไม่ได้เชื่อมต่อเกจ", "Not connected to the gauge"), T.err || L("บิดกุญแจ แล้วกดเชื่อมต่อ เลือกเกจในรายการ · ครั้งแรกไม่ต้องใส่ PIN (ถ้ามือถือถาม ให้ใส่ PIN ที่ตั้งไว้)", "Key on, tap connect and pick the gauge · No PIN the first time (if the phone asks, enter the PIN you set)")];
   }
   function gpsTxt() {
-    var g = G.state;
+    var g = G.state, sat = G.src === "gauge" && LIVE.sats >= 0 ? " · " + LIVE.sats + L(" ดวง", " sats") : "";
+    if (G.src === "gauge") return T.state !== "on" ? "–" : (g === "ok" ? L("พร้อม", "Ready") + sat + " · " + LIVE.kmh.toFixed(0) + " km/h" : L("กำลังหาดาวเทียม…", "Searching for satellites…") + sat);
     return g === "ok" ? L("พร้อม", "Ready") + (LIVE.acc ? " · ±" + Math.round(LIVE.acc) + " m" : "") + (LIVE.kmh >= 0 ? " · " + LIVE.kmh.toFixed(0) + " km/h" : "")
       : g === "wait" ? L("กำลังหาตำแหน่ง…", "Getting a fix…") + (LIVE.acc ? " ±" + Math.round(LIVE.acc) + " m" : "")
       : g === "denied" ? L("ไม่ได้อนุญาต", "Not allowed") : g === "none" ? L("ไม่มี GPS", "No GPS") : L("ปิดอยู่", "Off");
@@ -503,6 +523,7 @@
     var on = T.state === "on";
     c.querySelector("#bt-st").textContent = on ? L("เชื่อมต่อแล้ว", "Connected") + (T.name ? " · " + T.name : "") : btTxt()[0];
     c.querySelector("#bt-gps").textContent = gpsTxt();
+    c.querySelector("#bt-gpsn").textContent = G.src === "gauge" ? L("GPS ของเกจ (ความเร็ว)", "Gauge GPS (speed)") : L("GPS มือถือ (ความเร็ว)", "Phone GPS (speed)");
     c.querySelector("#bt-ui").textContent = T.uiInfo || "–";
     c.querySelector("#bt-rx").textContent = L("เสร็จ ", "done ") + T.rx.done + L(" · หมดเวลา ", " · timed out ") + T.rx.tout +
       (T.rx.done ? L(" · เฉลี่ย ", " · avg ") + Math.round(T.rx.ms / T.rx.done) + " ms" : "") + L(" · คิว ", " · queue ") + queue.length +
@@ -510,7 +531,7 @@
     c.querySelector("#bt-ap").textContent = !on || !apInfo ? "–" : apInfo.ap ? L("เปิดอยู่", "On") + " · " + apInfo.ssid + (apInfo.auto && apInfo.off > 0 ? " · " + L("ปิดเองใน ", "turns off in ") + Math.max(1, Math.round(apInfo.off / 60)) + L(" นาที", " min") : "") : L("ปิดอยู่", "Off");
     c.querySelector("#bt-go").hidden = on || !T.supported;
     c.querySelector("#bt-off").hidden = !on || MOCK;
-    c.querySelector("#bt-gpsgo").hidden = G.state === "ok" || G.state === "wait";
+    c.querySelector("#bt-gpsgo").hidden = G.src === "gauge" || G.state === "ok" || G.state === "wait";
     c.querySelector("#bt-apon").hidden = !on || !apInfo || apInfo.ap;
     c.querySelector("#bt-apoff").hidden = !on || !apInfo || !apInfo.ap;
     c.querySelector(".bt-err").textContent = (T.state !== "on" && T.err) || (G.state !== "ok" ? G.err : "");
@@ -556,9 +577,9 @@
     document.body.appendChild(bar);
     var set = document.getElementById("v-set");
     if (set) {
-      var card = el('<div class="card" id="bt-card"><h2>' + L("บลูทูธ · GPS มือถือ", "Bluetooth · phone GPS") + '</h2>' +
+      var card = el('<div class="card" id="bt-card"><h2>' + L("บลูทูธ · GPS", "Bluetooth · GPS") + '</h2>' +
         '<div class="bt-kv"><span>' + L("เกจ", "Gauge") + '</span><b id="bt-st">–</b></div>' +
-        '<div class="bt-kv"><span>' + L("GPS มือถือ (ความเร็ว)", "Phone GPS (speed)") + '</span><b id="bt-gps">–</b></div>' +
+        '<div class="bt-kv"><span id="bt-gpsn">' + L("GPS มือถือ (ความเร็ว)", "Phone GPS (speed)") + '</span><b id="bt-gps">–</b></div>' +
         '<div class="bt-kv"><span>' + L("Wi-Fi ของบอร์ด", "Board Wi-Fi") + '</span><b id="bt-ap">–</b></div>' +
         '<div class="bt-kv"><span>' + L("ซิงก์หน้าจอ", "Screen sync") + '</span><b id="bt-ui">–</b></div>' +
         '<div class="bt-kv"><span>' + L("รับข้อมูล", "Received") + '</span><b id="bt-rx">–</b></div>' +
@@ -568,8 +589,8 @@
         '<button class="btn" type="button" id="bt-apon">' + L("เปิด Wi-Fi ของบอร์ด", "Turn board Wi-Fi on") + '</button>' +
         '<button class="btn" type="button" id="bt-apoff">' + L("ปิด Wi-Fi ของบอร์ด", "Turn board Wi-Fi off") + '</button>' +
         '<button class="btn" type="button" id="bt-off">' + L("ตัดการเชื่อมต่อ", "Disconnect") + '</button></div>' +
-        '<p class="note">' + L("ความเร็วมาจาก GPS ของมือถือ (ECU ของ Wave 110i ไม่ส่งความเร็ว) ได้ราว 1 ครั้งต่อวินาที วางมือถือให้เห็นท้องฟ้า · Wi-Fi ของบอร์ดใช้ตอนอยากเปิดหน้าเกจจากมือถือเครื่องอื่นหรือ iPhone (http://192.168.4.1) บอร์ดปิด Wi-Fi เองเมื่อแอปนี้ต่อบลูทูธ และปิดอีกครั้งเมื่อไม่มีใครต่อ 10 นาที",
-          "Speed comes from the phone's GPS (the Wave 110i ECU sends none), about once a second; keep the phone where it sees the sky · The board's Wi-Fi is for opening the gauge on another phone or an iPhone (http://192.168.4.1); the board turns it off once this app connects over Bluetooth, and again after 10 minutes with nobody on it") + '</p><p class="note" style="opacity:.6">' + L("รุ่นแอป ", "App build ") + "__APPVER__" + '</p></div>');
+        '<p class="note">' + L("ความเร็วมาจาก GPS ของเกจถ้าเกจมีโมดูล GPS ถ้าไม่มีจะใช้ GPS ของมือถือ (ECU ของ Wave 110i ไม่ส่งความเร็ว) ได้ราว 1 ครั้งต่อวินาที ตัวที่ใช้ต้องเห็นท้องฟ้า · Wi-Fi ของบอร์ดใช้ตอนอยากเปิดหน้าเกจจากมือถือเครื่องอื่นหรือ iPhone (http://192.168.4.1) บอร์ดปิด Wi-Fi เองเมื่อแอปนี้ต่อบลูทูธ และปิดอีกครั้งเมื่อไม่มีใครต่อ 10 นาที",
+          "Speed comes from the gauge's GPS module if it has one, else from the phone's GPS (the Wave 110i ECU sends none), about once a second; the one in use must see the sky · The board's Wi-Fi is for opening the gauge on another phone or an iPhone (http://192.168.4.1); the board turns it off once this app connects over Bluetooth, and again after 10 minutes with nobody on it") + '</p><p class="note" style="opacity:.6">' + L("รุ่นแอป ", "App build ") + "__APPVER__" + '</p></div>');
       var first = set.querySelector(".card");   // the settings page may already be in groups: the card goes next to the first card, wherever it is
       if (first) first.parentNode.insertBefore(card, first); else set.appendChild(card);
       card.querySelector("#bt-go").addEventListener("click", T.connect);

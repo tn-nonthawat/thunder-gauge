@@ -55,7 +55,7 @@ window.MAP_STORE = {
 # other phones check the version every 10 s and reload when it changed. Last change wins.
 ui_sync = '''<script>
 (function uiSync() {   // named: ecu_board.py anchors on the page's own anonymous one
-  var KEYS = ["tg-app", "tg-cardcfg", "tg-cards", "tg-face", "tg-gearst", "tg-layout", "tg-looks", "tg-shift", "tg-side", "tg-sidest", "tg-slst", "tg-style", "tg-theme", "tg-tiles", "tg-lang", "tg-pump-tile"];
+  var KEYS = ["tg-app", "tg-cardcfg", "tg-cards", "tg-face", "tg-gearst", "tg-layout", "tg-looks", "tg-shift", "tg-side", "tg-sidest", "tg-slst", "tg-style", "tg-theme", "tg-tiles", "tg-lang", "tg-pump-tile", "tg-tiles-v2"];
   var ls; try { ls = window.localStorage; ls.getItem("tg-ui-ver"); } catch (e) { return; }
   var P = Storage.prototype, setI = P.setItem, remI = P.removeItem, ver = +(ls.getItem("tg-ui-ver") || 0), timer = 0, mute = false, last = "";
   function snap() { var d = {}; KEYS.forEach(function (k) { var v = ls.getItem(k); if (v != null) d[k] = v; }); return d; }
@@ -116,7 +116,7 @@ def qr_svg(m):
             'style="display:block;margin:6px auto 2px;background:#fff;border-radius:8px"><path d="%s" fill="#000"/></svg>' % (n, n, d))
 appcard = ('    <div class="card" id="app-card">\n'
            '      <h2>แอปบลูทูธ + ความเร็ว GPS</h2>\n'
-           '      <p class="note">ใช้มือถือ Android กับ Chrome: แอปต่อเกจทางบลูทูธ และอ่านความเร็วจาก GPS ของมือถือ (ECU ไม่ส่งความเร็ว) เปิดลิงก์ตอนมีอินเทอร์เน็ต แล้วกด "เพิ่มลงหน้าจอหลัก" หลังจากนั้นแอปใช้ได้แม้ไม่มีเน็ต · ครั้งแรกไม่ต้องใส่ PIN (ถ้าตั้ง PIN ไว้แล้ว มือถือจะถามครั้งเดียว)</p>\n'
+           '      <p class="note">ใช้มือถือ Android กับ Chrome: แอปต่อเกจทางบลูทูธ และได้ความเร็วจาก GPS ของเกจหรือมือถือ (ECU ไม่ส่งความเร็ว) เปิดลิงก์ตอนมีอินเทอร์เน็ต แล้วกด "เพิ่มลงหน้าจอหลัก" หลังจากนั้นแอปใช้ได้แม้ไม่มีเน็ต · ครั้งแรกไม่ต้องใส่ PIN (ถ้าตั้ง PIN ไว้แล้ว มือถือจะถามครั้งเดียว)</p>\n'
            + ('      ' + qr_svg(QR) + '\n' if QR else '') +
            '      <p class="note" style="text-align:center"><code id="app-url">' + APP_URL + '</code></p>\n'
            '      <div class="acts"><a class="btn go" href="' + APP_URL + '" target="_blank" rel="noopener">เปิดแอป</a>'
@@ -139,8 +139,8 @@ b += ('\n<script>fetch("/api/setup/look",{cache:"no-store"}).then(function(r){re
       'var h=document.querySelector("header");if(h)h.after(d);}).catch(function(){});</script>')
 assert b.count('"ภาษา": "Language", ') == 1
 b = b.replace('"ภาษา": "Language", ', '"ภาษา": "Language", "แอปบลูทูธ + ความเร็ว GPS": "Bluetooth app + GPS speed", '
-              '"ใช้มือถือ Android กับ Chrome: แอปต่อเกจทางบลูทูธ และอ่านความเร็วจาก GPS ของมือถือ (ECU ไม่ส่งความเร็ว) เปิดลิงก์ตอนมีอินเทอร์เน็ต แล้วกด \\"เพิ่มลงหน้าจอหลัก\\" หลังจากนั้นแอปใช้ได้แม้ไม่มีเน็ต · ครั้งแรกไม่ต้องใส่ PIN (ถ้าตั้ง PIN ไว้แล้ว มือถือจะถามครั้งเดียว)": '
-              '"Android phone with Chrome: the app reaches the gauge over Bluetooth and reads road speed from the phone\'s GPS (the ECU sends none). Open the link while you have internet and tap \\"Add to home screen\\"; after that it works without internet · No PIN the first time (once a PIN is set, the phone asks for it once)", '
+              '"ใช้มือถือ Android กับ Chrome: แอปต่อเกจทางบลูทูธ และได้ความเร็วจาก GPS ของเกจหรือมือถือ (ECU ไม่ส่งความเร็ว) เปิดลิงก์ตอนมีอินเทอร์เน็ต แล้วกด \\"เพิ่มลงหน้าจอหลัก\\" หลังจากนั้นแอปใช้ได้แม้ไม่มีเน็ต · ครั้งแรกไม่ต้องใส่ PIN (ถ้าตั้ง PIN ไว้แล้ว มือถือจะถามครั้งเดียว)": '
+              '"Android phone with Chrome: the app reaches the gauge over Bluetooth and shows road speed from the gauge\'s or the phone\'s GPS (the ECU sends none). Open the link while you have internet and tap \\"Add to home screen\\"; after that it works without internet · No PIN the first time (once a PIN is set, the phone asks for it once)", '
               '"เปิดแอป": "Open the app", "คัดลอกลิงก์": "Copy link", ', 1)
 page = ('<!doctype html><html lang="th"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">'
@@ -175,10 +175,10 @@ def arep(old, new, n=1):
     a = a.replace(old, new)
 # timing tab: speed from the phone's GPS
 arep('$("race-note").textContent = "กล่อง ECU ของ Wave 110i ไม่ส่งความเร็วรถ (ทดสอบขี่จริงแล้ว) การจับเวลาจึงใช้ไม่ได้กับรถรุ่นนี้ ต้องใช้รุ่นที่มี GPS";',
-     '$("race-note").textContent = "จับเวลาจาก GPS ของมือถือ (ราว 1 ครั้งต่อวินาที) แม่นน้อยกว่าโมดูล GPS ใช้เทียบกับรถตัวเองได้ · ควรวิ่งในสนามหรือพื้นที่ปิดเท่านั้น";')
+     '$("race-note").textContent = "จับเวลาจาก GPS (ราว 1 ครั้งต่อวินาที) ใช้เทียบกับรถตัวเองได้ · ควรวิ่งในสนามหรือพื้นที่ปิดเท่านั้น";')
 arep('(en ? "GPS not connected — lap timing needs the GPS build" : "ไม่ได้ต่อ GPS — จับเวลาไม่ได้ (ต้องใช้รุ่นที่มี GPS)")',
-     '(en ? "No GPS from the phone yet — Settings → Bluetooth · phone GPS → Turn on GPS" : "ยังไม่มี GPS จากมือถือ — ไปที่ตั้งค่า → บลูทูธ · GPS มือถือ → เปิด GPS")')
-arep('(en ? "GPS not connected" : "ไม่ได้ต่อ GPS")', '(en ? "No phone GPS" : "ยังไม่มี GPS มือถือ")')
+     '(en ? "No GPS yet — Settings → Bluetooth · GPS → Turn on GPS" : "ยังไม่มี GPS — ไปที่ตั้งค่า → บลูทูธ · GPS → เปิด GPS")')
+arep('(en ? "GPS not connected" : "ไม่ได้ต่อ GPS")', '(en ? "No GPS yet" : "ยังไม่มี GPS")')
 # firmware update and setup wizard: over Bluetooth, in a frame over the gauge (keeps the Bluetooth link)
 ota_th = 'อัปโปรแกรมใหม่ลงกล่องผ่าน Wi-Fi ได้เลย ไม่ต้องถอดกล่องหรือต่อสาย · ดาวน์โหลดไฟล์ .bin ล่าสุดจาก GitHub (Releases) ลงมือถือก่อน แล้วกดปุ่มด้านล่าง · เฟิร์มแวร์ที่ใช้อยู่:'
 ota_en = 'Load new firmware onto the box over Wi-Fi, no need to remove it or run a cable · Download the latest .bin from GitHub (Releases) to your phone first, then tap the button below · Current firmware:'
@@ -188,10 +188,10 @@ arep('<a class="btn go" href="/update">', '<a class="btn go" href="update.html" 
 arep('<a class="btn go" href="/setup">', '<a class="btn go" href="setup.html" data-ov>')
 # system tab connection note
 arep('<p class="note">บอร์ดปล่อย Wi-Fi ชื่อ <code>ThunderGauge-Lite</code> มือถือต่อแล้วเปิด <code>http://192.168.4.1</code></p>',
-     '<p class="note">แอปนี้ต่อบอร์ดทางบลูทูธ ดูสถานะและเปิด Wi-Fi ของบอร์ดได้ที่ตั้งค่า → บลูทูธ · GPS มือถือ</p>')
+     '<p class="note">แอปนี้ต่อบอร์ดทางบลูทูธ ดูสถานะและเปิด Wi-Fi ของบอร์ดได้ที่ตั้งค่า → บลูทูธ · GPS</p>')
 arep('"ภาษา": "Language", ', '"ภาษา": "Language", '
-     '"จับเวลาจาก GPS ของมือถือ (ราว 1 ครั้งต่อวินาที) แม่นน้อยกว่าโมดูล GPS ใช้เทียบกับรถตัวเองได้ · ควรวิ่งในสนามหรือพื้นที่ปิดเท่านั้น": "Timed from the phone\'s GPS (about once a second): less exact than a GPS module, fine for comparing your own bike · Only on a track or closed area", '
-     '"แอปนี้ต่อบอร์ดทางบลูทูธ ดูสถานะและเปิด Wi-Fi ของบอร์ดได้ที่ตั้งค่า → บลูทูธ · GPS มือถือ": "This app reaches the board over Bluetooth. Status and the board\'s Wi-Fi: Settings → Bluetooth · phone GPS", ')
+     '"จับเวลาจาก GPS (ราว 1 ครั้งต่อวินาที) ใช้เทียบกับรถตัวเองได้ · ควรวิ่งในสนามหรือพื้นที่ปิดเท่านั้น": "Timed from GPS (about once a second): fine for comparing your own bike · Only on a track or closed area", '
+     '"แอปนี้ต่อบอร์ดทางบลูทูธ ดูสถานะและเปิด Wi-Fi ของบอร์ดได้ที่ตั้งค่า → บลูทูธ · GPS": "This app reaches the board over Bluetooth. Status and the board\'s Wi-Fi: Settings → Bluetooth · GPS", ')
 head = ('<!doctype html><html lang="th"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">'
         '<meta name="theme-color" content="#0b0e14"><link rel="manifest" href="manifest.webmanifest">'
@@ -269,7 +269,7 @@ if QR:                                              # app/qr.png: the app link f
     im.save(os.path.join(appdir, 'qr.png'))
 manifest = {
     'name': 'Thunder Gauge', 'short_name': 'Thunder Gauge', 'lang': 'th',
-    'description': 'Smart gauge for the Honda Wave 110i: ECU data over Bluetooth, speed from the phone GPS',
+    'description': 'Smart gauge for the Honda Wave 110i: ECU data over Bluetooth, speed from GPS',
     'start_url': './', 'scope': './', 'display': 'standalone', 'orientation': 'any',
     'background_color': '#0b0e14', 'theme_color': '#0b0e14',
     'icons': [{'src': 'icon-192.png', 'sizes': '192x192', 'type': 'image/png', 'purpose': 'any'},

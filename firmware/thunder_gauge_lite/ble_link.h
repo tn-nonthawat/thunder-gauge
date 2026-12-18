@@ -25,6 +25,8 @@
 #include <BLE2902.h>
 #include <Update.h>
 #include <host/ble_hs.h>
+#include <services/gatt/ble_svc_gatt.h>
+#include <new>
 #if !defined(CONFIG_NIMBLE_ENABLED)
 #error "ble_link.h is written for the NimBLE stack (ESP32-C3)"
 #endif
@@ -38,6 +40,8 @@
 BLEServer* blSrv = nullptr;
 BLECharacteristic *blLive = nullptr, *blReq = nullptr, *blRes = nullptr, *blOta = nullptr;
 volatile bool blConn = false;
+bool blLocked = false;              // a PIN is set: the hello only arrives after the owner has typed it on the phone
+volatile uint32_t blPairAt = 0;      // when this link finished pairing (0 = not yet)
 volatile bool blGreeted = false; volatile uint32_t blConnAt = 0; volatile uint8_t blEvt = 0;   // this link said hello; when it came; connect/disconnect seen (logged from loop())
 volatile bool blPull = false;      // pull mode (hello byte 5 bit 0): the phone reads RES / LIVE itself, nothing is notified
 volatile uint16_t blLiveMs = 100;   // shortest gap between live packets, asked by the phone in its hello (iPhone/Bluefy: 1000)
@@ -76,7 +80,7 @@ class BlSrvCb : public BLEServerCallbacks {
   // belongs to one phone, so a new link starts clean, and an older link that drops later does not end the new one.
   void onConnect(BLEServer* s, ble_gap_conn_desc* d) override {
     if (blConn && d->conn_handle != blConnId) blOldConn = blConnId;
-    blConnId = d->conn_handle; blConnAt = millis(); blGreeted = false; blPull = false; blInReady = false; blInSeq = 0xFFFF;
+    blConnId = d->conn_handle; blConnAt = millis(); blPairAt = 0; blGreeted = false; blPull = false; blInReady = false; blInSeq = 0xFFFF;
     blConn = true; blEvt |= 1;
   }
   void onDisconnect(BLEServer* s, ble_gap_conn_desc* d) override {
@@ -92,6 +96,7 @@ class BlSecCb : public BLESecurityCallbacks {
   void onAuthenticationComplete(ble_gap_conn_desc* d, int status) override {
     blAuthStatus = status;
     blAuthFlags = (d && d->sec_state.encrypted ? 1 : 0) | (d && d->sec_state.authenticated ? 2 : 0) | (d && d->sec_state.bonded ? 4 : 0);
+    if (status == 0) { uint32_t t = millis(); blPairAt = t ? t : 1; }
     blAuthEvt = true;
   }
 };
@@ -147,12 +152,23 @@ class BlOtaCb : public BLECharacteristicCallbacks {
   }
 };
 
+// The library keeps the characteristics in a map sorted by their address in memory, so with createCharacteristic() (heap)
+// their order, and with it the GATT handles, could change with every build or setting. A paired phone remembers the old
+// handles and then writes its hello to the wrong one: the link is up but the app never gets through (seen 2026-12-14).
+// One fixed array = always the order of these slots.
+static BLECharacteristic* blChr(BLEService* svc, int slot, const char* uuid, uint32_t props) {
+  alignas(BLECharacteristic) static uint8_t mem[4][sizeof(BLECharacteristic)];
+  BLECharacteristic* c = new (mem[slot]) BLECharacteristic(uuid, props);
+  svc->addCharacteristic(c);
+  return c;
+}
 void bleBegin(const String& name, const String& pin) {
   String nm = name.length() ? name : String("ThunderGauge");
   if (nm.length() > 20) nm = nm.substring(0, 20);
   BLEDevice::init(nm);
   BLEDevice::setMTU(247);                        // 244-byte notifications when the phone agrees
   bool locked = pin.length() == 6;                // no PIN yet: open link, nothing to type on the first connection
+  blLocked = locked;
   if (locked) {
     BLESecurity* sec = new BLESecurity();
     sec->setPassKey(true, (uint32_t)pin.toInt());  // static PIN: the board has no screen, the phone types it in
@@ -165,10 +181,10 @@ void bleBegin(const String& name, const String& pin) {
   blSrv->advertiseOnDisconnect(true);
   BLEService* svc = blSrv->createService(BL_SVC);
   const uint32_t RA = locked ? BLECharacteristic::PROPERTY_READ_AUTHEN : 0, WA = locked ? BLECharacteristic::PROPERTY_WRITE_AUTHEN : 0;
-  blLive = svc->createCharacteristic(BL_LIVE, BLECharacteristic::PROPERTY_READ | BLECharacteristic::PROPERTY_NOTIFY | RA);
-  blReq = svc->createCharacteristic(BL_REQ, BLECharacteristic::PROPERTY_WRITE | WA);
-  blRes = svc->createCharacteristic(BL_RES, BLECharacteristic::PROPERTY_NOTIFY | BLECharacteristic::PROPERTY_READ | RA);
-  blOta = svc->createCharacteristic(BL_OTA, BLECharacteristic::PROPERTY_WRITE | BLECharacteristic::PROPERTY_READ | WA | RA);
+  blLive = blChr(svc, 0, BL_LIVE, BLECharacteristic::PROPERTY_READ | BLECharacteristic::PROPERTY_NOTIFY | RA);
+  blReq = blChr(svc, 1, BL_REQ, BLECharacteristic::PROPERTY_WRITE | WA);
+  blRes = blChr(svc, 2, BL_RES, BLECharacteristic::PROPERTY_NOTIFY | BLECharacteristic::PROPERTY_READ | RA);
+  blOta = blChr(svc, 3, BL_OTA, BLECharacteristic::PROPERTY_WRITE | BLECharacteristic::PROPERTY_READ | WA | RA);
   blReq->setCallbacks(new BlReqCb());
   blOta->setCallbacks(new BlOtaCb());
   blOtaStatus("ok 0");
@@ -176,8 +192,9 @@ void bleBegin(const String& name, const String& pin) {
   BLEAdvertising* adv = BLEDevice::getAdvertising();
   adv->addServiceUUID(BL_SVC);
   adv->setScanResponse(true);                    // the name goes in the scan reply: the 128-bit service id fills the advert
+  adv->setMinInterval(0x20); adv->setMaxInterval(0x30);   // every 20-30 ms: phones find the gauge sooner
   BLEDevice::startAdvertising();
-  logLine("บลูทูธพร้อม: " + nm + (locked ? " (ต้องใช้ PIN)" : " (ยังไม่ตั้ง PIN)"));
+  logLine("บลูทูธพร้อม: " + nm + (locked ? " (ต้องใช้ PIN)" : " (ยังไม่ตั้ง PIN)") + " · ช่อง " + blLive->getHandle() + "/" + blReq->getHandle() + "/" + blRes->getHandle() + "/" + blOta->getHandle());
 }
 
 // ---------------------------------------------------------------- loop side
@@ -256,12 +273,16 @@ void blLiveTick() {
   if (now - lastSend < blLiveMs) return;
   if (liveAt == lastAt && awake == lastAwake && now - lastSend < max((uint16_t)500, (uint16_t)blLiveMs)) return;
   lastAt = liveAt; lastAwake = awake; lastSend = now;
-  uint8_t b[8 + 64 + 8 + 8]; int n = 0;
+  uint8_t b[8 + 64 + 8 + 8 + 8]; int n = 0;
   uint32_t age = liveLen ? now - liveAt : 65535; if (age > 65535) age = 65535;
   b[n++] = 1; b[n++] = awake ? 1 : 0; b[n++] = age & 255; b[n++] = age >> 8; b[n++] = LIVE_TABLE; b[n++] = O2_TABLE;
   int dl = min(liveLen, 64); b[n++] = dl; memcpy(b + n, liveData, dl); n += dl;
   int ol = min(o2Len, 8); b[n++] = ol; memcpy(b + n, o2Data, ol); n += ol;
   int sl = min(stLen, 8); b[n++] = sl; memcpy(b + n, stData, sl); n += sl;
+  // GPS module of the gauge, if it has one: [4, bit0 module heard | bit1 fix, satellites, km/h x10 lo, hi]. Speed only, never
+  // the position. Apps from before 2026-12-14 ignore these bytes.
+  uint16_t k10 = gpsFix ? (uint16_t)min(gpsKmh * 10 + 0.5f, 65535.0f) : 0;
+  b[n++] = 4; b[n++] = (gpsSeen ? 1 : 0) | (gpsFix ? 2 : 0); b[n++] = gpsSats; b[n++] = k10 & 255; b[n++] = k10 >> 8;
   blNotify(blLive, b, n);
 }
 
@@ -283,6 +304,7 @@ void bleLoop() {
   }
   if (blHelloEvt) {
     uint8_t h = blHelloEvt; blHelloEvt = 0;
+    blSrv->requestConnParams(blConnId, 12, 24, 0, 600);   // 15-30 ms between packets, link kept through up to 6 s of silence (the phone decides)
     logLine(String("บลูทูธ: แอปทักทาย · ") + (h & 2 ? "แอปอ่านเอง (iPhone)" : "บอร์ดส่งให้ (Android)") + " · MTU " + String(blSrv->getPeerMTU(blConnId)));
   }
   if (blAuthEvt) {
@@ -292,8 +314,13 @@ void bleLoop() {
   }
   // A link that never says hello is not the app (e.g. the phone's own Bluetooth holding an old connection). Only one
   // phone can be connected, so it would lock the app out: drop it after 15 s and advertise again.
-  if (blConn && !blGreeted && millis() - blConnAt > 15000) {
+  // With a PIN the phone must pair before the hello, so leave time to type it: 60 s (15 s cut the link mid-typing).
+  // Right after the first pairing Chrome on Android may never finish that hello (seen 2026-12-13): drop the link 5 s
+  // after pairing, the app then reconnects by itself and gets through at once.
+  uint32_t pairAt = blPairAt;
+  if (blConn && !blGreeted && (pairAt ? millis() - pairAt > 5000UL : millis() - blConnAt > (blLocked ? 60000UL : 15000UL))) {
     blGreeted = true;
+    if (pairAt) { ble_svc_gatt_changed(0x0001, 0xFFFF); delay(200); }   // paired but no hello: the phone may hold old handles, tell it to look again
     logLine("บลูทูธ: เครื่องที่ต่อค้างไม่ได้เปิดแอป ตัดทิ้งให้เครื่องอื่นต่อได้");
     blSrv->disconnect(blConnId);
   }

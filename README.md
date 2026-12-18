@@ -8,23 +8,28 @@
 
 Version 0.10-beta (Bluetooth app). Boards on 0.9-beta need one USB flash to update: see "Updating a board from 0.9-beta" below.
 
-A phone dashboard for the Honda Wave 110i, made for learning how the ECU works. An ESP32-C3 reads the ECU over K-Line and serves the gauge page over its own Wi-Fi. K-Line only: no GPS module, no motion sensor.
+A phone dashboard for the Honda Wave 110i, made for learning how the ECU works. An ESP32-C3 reads the ECU over K-Line and serves the gauge page over its own Wi-Fi. Optional GPS module (ATGM336H or another NMEA 9600 module, TX → GPIO0) for road speed, position and time, and an optional handlebar screen (ThunderGauge Dash, a 2.8" CYD, github.com/tn-nonthawat/thunder-gauge-dash) that gets the data over ESP-NOW. No motion sensor.
+
+Sensors tab: every reading the ECU sends, by importance (rpm, engine temp, battery, throttle, O2, injection mode, fuel pump, fuel trim, injection time, ignition, MAP, IAT, raw sensor volts). MAP and IAT show only on bikes whose ECU sends them (not the Wave 110i).
 
 New in 0.10-beta (checked on the bench, not yet on a ride): a Bluetooth phone app for Android (Chrome) and iPhone (Bluefy browser). The board talks to the app over Bluetooth instead of Wi-Fi, and the app uses the phone's own GPS for road speed (the Wave 110i ECU sends none), so the speed dial, the gear number and the timer tab work. See "Bluetooth app" below.
 
-The ECU side is read-only: the firmware sends only the wake/init frames and read requests (live data tables, fault-code pages). It never writes to the ECU and never clears codes.
+The ECU side reads only, with one exception you start yourself: clearing stored fault codes (fault-code tab → ลบรหัสในประวัติ → confirm; only with the engine stopped and the key on). Clearing a code does not fix its cause: if the fault is still there, the code comes back. The firmware never writes to the ECU's program or maps.
 
 ## Files
 
 | Path | What it is |
 |---|---|
-| `firmware/thunder-gauge-lite.bin` | Ready-made firmware (0.10-beta), for updating a board from a phone. Boards still on 0.9-beta need the USB flash first |
+| `firmware/thunder-gauge-lite.bin` | Ready-made firmware (newest build, 2026-12-18: GPS module, CYD screen link, clear fault codes), for updating a board from a phone. Boards still on 0.9-beta need the USB flash first |
 | `firmware/thunder_gauge_lite/` | Firmware source (Arduino). `page_gz.h` is the gauge page, built by `mk_budget.py` |
 | `source/smart-gauge-demo.html` | Gauge page source (opens on its own as a simulated demo) |
 | `source/ecu_board.py`, `source/kline_card.*` | Turn the demo into the board page (real ECU data) |
 | `source/mk_budget.py` | Builds the board page into `firmware/thunder_gauge_lite/page_gz.h` |
 | `app/` | The Bluetooth phone app (built by `mk_budget.py`), to be served over https, e.g. GitHub Pages |
 | `firmware/thunder_gauge_lite/ble_link.h`, `tg_server.h` | Bluetooth link: the same requests as over Wi-Fi, carried over BLE |
+| `firmware/thunder_gauge_lite/gps_link.h` | GPS module on GPIO0 (NMEA): speed, position, time, satellites |
+| `firmware/thunder_gauge_lite/espnow_link.h`, `tg_link_packet.h` | ESP-NOW link to the CYD handlebar screen (`tg_link_packet.h` must match the screen's copy) |
+| `firmware/thunder_gauge_lite/sim_ride.h` | Simulated ride, for trying the page and the screen without a bike |
 | `firmware/thunder_gauge_lite/partitions.csv` | Flash layout with room for Bluetooth (two 1.75 MB app slots) |
 | `wiring-lite-usb.png` | Wiring: ESP32-C3 + K-Line module, powered from the bike's USB socket |
 

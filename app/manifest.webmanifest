@@ -2,7 +2,7 @@
  "name": "Thunder Gauge",
  "short_name": "Thunder Gauge",
  "lang": "th",
- "description": "Smart gauge for the Honda Wave 110i: ECU data over Bluetooth, speed from the phone GPS",
+ "description": "Smart gauge for the Honda Wave 110i: ECU data over Bluetooth, speed from GPS",
  "start_url": "./",
  "scope": "./",
  "display": "standalone",

@@ -1192,7 +1192,8 @@ window.MAP_STORE = {
     if (!c) return Promise.resolve();
     return gatt(function () { return c.readValue(); }).then(function (v) {
       if (v.byteLength < 4 || v.getUint8(0) !== 1) return;
-      gate = { open: !!v.getUint8(1), pin: !!v.getUint8(2), refused: !!v.getUint8(3), phones: v.byteLength > 4 ? v.getUint8(4) : -1 };
+      gate = { open: !!v.getUint8(1), pin: !!v.getUint8(2), refused: !!v.getUint8(3), phones: v.byteLength > 4 ? v.getUint8(4) : -1, ok: v.byteLength > 5 && !!v.getUint8(5) };
+      if (gate.ok) return;                        // already paired and let in (the phone may pair before this answer comes)
       var name = dev.name || "", known = ls("tg-bt-name") === name && ls("tg-bt-no") !== name;
       if (!gate.open && (!known || gate.phones === 0 || (tried && gate.refused)))   // phones 0: the gauge was reset, it knows nobody
         { ls("tg-bt-no", name); throw bootErr(); }
@@ -1215,12 +1216,12 @@ window.MAP_STORE = {
     freshQueue();
     setState(T.state === "on" ? "on" : (T.state === "lost" ? "lost" : "connecting"));
     return dev.gatt.connect().then(function (srv) { return srv.getPrimaryService(SVC); }).then(function (svc) {
-      return Promise.all([svc.getCharacteristic(C_LIVE), svc.getCharacteristic(C_REQ), svc.getCharacteristic(C_RES), svc.getCharacteristic(C_OTA),
-        svc.getCharacteristic(C_GATE).catch(function () { return null; })]);
+      // GATE first and alone: an iPhone asks to pair as soon as Bluefy touches one of the locked characteristics
+      return svc.getCharacteristic(C_GATE).catch(function () { return null; }).then(readGate).then(function () {
+        return Promise.all([svc.getCharacteristic(C_LIVE), svc.getCharacteristic(C_REQ), svc.getCharacteristic(C_RES), svc.getCharacteristic(C_OTA)]);
+      });
     }).then(function (c) {
       ch = { live: c[0], req: c[1], res: c[2], ota: c[3] };
-      return readGate(c[4]);
-    }).then(function () {
       // hello first: the board only answers phones it knows, so this is where Android pairs (and asks for the PIN, if one is set)
       tried = true;
       return gatt(function () { return wr(ch.req, u8([4, 0, 0, 0, IOS ? 10 : 1, PULL ? 1 : 0])); });   // byte 4: live every n x 100 ms; byte 5 bit 0: pull mode
@@ -1677,7 +1678,7 @@ window.MAP_STORE = {
         '<button class="btn" type="button" id="bt-apoff">' + L("ปิด Wi-Fi ของบอร์ด", "Turn board Wi-Fi off") + '</button>' +
         '<button class="btn" type="button" id="bt-off">' + L("ตัดการเชื่อมต่อ", "Disconnect") + '</button></div>' +
         '<p class="note">' + L("ความเร็วมาจาก GPS ของเกจถ้าเกจมีโมดูล GPS ถ้าไม่มีจะใช้ GPS ของมือถือ (ECU ของ Wave 110i ไม่ส่งความเร็ว) ได้ราว 1 ครั้งต่อวินาที ตัวที่ใช้ต้องเห็นท้องฟ้า · Wi-Fi ของบอร์ดใช้ตอนอยากเปิดหน้าเกจจากมือถือเครื่องอื่นหรือ iPhone (http://192.168.4.1) บอร์ดปิด Wi-Fi เองเมื่อแอปนี้ต่อบลูทูธ และปิดอีกครั้งเมื่อไม่มีใครต่อ 10 นาที",
-          "Speed comes from the gauge's GPS module if it has one, else from the phone's GPS (the Wave 110i ECU sends none), about once a second; the one in use must see the sky · The board's Wi-Fi is for opening the gauge on another phone or an iPhone (http://192.168.4.1); the board turns it off once this app connects over Bluetooth, and again after 10 minutes with nobody on it") + '</p><p class="note" style="opacity:.6">' + L("รุ่นแอป ", "App build ") + "2026-12-21 01:55" + '</p></div>');
+          "Speed comes from the gauge's GPS module if it has one, else from the phone's GPS (the Wave 110i ECU sends none), about once a second; the one in use must see the sky · The board's Wi-Fi is for opening the gauge on another phone or an iPhone (http://192.168.4.1); the board turns it off once this app connects over Bluetooth, and again after 10 minutes with nobody on it") + '</p><p class="note" style="opacity:.6">' + L("รุ่นแอป ", "App build ") + "2026-12-21 02:12" + '</p></div>');
       var first = set.querySelector(".card");   // the settings page may already be in groups: the card goes next to the first card, wherever it is
       if (first) first.parentNode.insertBefore(card, first); else set.appendChild(card);
       card.querySelector("#bt-go").addEventListener("click", T.connect);

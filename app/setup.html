@@ -6,6 +6,8 @@
   if (!p) { location.replace("./"); return; }
   window.fetch = function (u, o) { return p.fetch(u, o); };
   window.TGBACK = function (r) { p.TGOV.close(r); };
+  // the wizard writes a few screen keys (language) into the shared storage: through the gauge page, so they are synced
+  try { var SP = Storage.prototype, own = SP.setItem; SP.setItem = function (k, v) { own.call(this, k, v); try { p.localStorage.setItem(k, v); } catch (e) {} }; } catch (e) {}
   document.addEventListener("DOMContentLoaded", function () {
     var b = document.createElement("button"); b.type = "button"; b.textContent = "✕"; b.setAttribute("aria-label", "close");
     b.style.cssText = "position:fixed;top:10px;right:10px;width:38px;height:38px;border-radius:50%;border:1px solid #2a3346;background:#141924;color:#e8edf6;font:18px system-ui;cursor:pointer;z-index:9";

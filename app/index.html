@@ -1181,32 +1181,47 @@ window.MAP_STORE = {
   // anyone) tells whether that minute is running and whether a pairing was just refused, so the app can say "press BOOT"
   // instead of failing without a reason. Older firmware has no GATE: gate stays null and nothing here applies.
   var gate = null, tried = false;
+  // Waiting for BOOT: the app stays on the link (or reconnects) and goes on by itself as soon as BOOT is pressed, for 2 minutes.
+  var waitTill = 0;
+  function waiting() { return waitTill > Date.now(); }
+  function waitBoot(c) {
+    ls("tg-bt-no", dev.name || "");
+    if (!waitTill) { waitTill = Date.now() + 120000; setState(T.state, ""); }
+    if (!waiting()) { waitTill = 0; throw bootErr(); }
+    return new Promise(function (r) { setTimeout(r, 1500); }).then(function () { return readGate(c, true); });
+  }
   function ls(k, v) { try { if (v === undefined) return localStorage.getItem(k) || ""; if (v) localStorage.setItem(k, v); else localStorage.removeItem(k); } catch (e) {} return ""; }
   function bootErr() {
     var e = new Error(L("กดปุ่ม BOOT ที่กล่องเกจสั้นๆ 1 ครั้ง (อย่ากดค้าง) แล้วกดเชื่อมต่อภายใน 1 นาที · ทำแค่ครั้งแรกของมือถือเครื่องนี้ · ถ้ายังไม่ได้ ให้ลบเกจออกจากรายการบลูทูธของมือถือก่อน",
       "Press BOOT on the gauge briefly (do not hold it), then tap connect within 1 minute · Only the first time on this phone · Still failing? Remove the gauge from the phone's Bluetooth list first"));
     e.gate = true; return e;
   }
-  function readGate(c) {
+  function readGate(c, again) {
     gate = null;
     if (!c) return Promise.resolve();
     return gatt(function () { return c.readValue(); }).then(function (v) {
       if (v.byteLength < 4 || v.getUint8(0) !== 1) return;
       gate = { open: !!v.getUint8(1), pin: !!v.getUint8(2), refused: !!v.getUint8(3), phones: v.byteLength > 4 ? v.getUint8(4) : -1, ok: v.byteLength > 5 && !!v.getUint8(5) };
-      if (gate.ok) return;                        // already paired and let in (the phone may pair before this answer comes)
+      if (gate.ok) { waitTill = 0; return; }                        // already paired and let in (the phone may pair before this answer comes)
       var name = dev.name || "", known = ls("tg-bt-name") === name && ls("tg-bt-no") !== name;
-      if (!gate.open && (!known || gate.phones === 0 || (tried && gate.refused)))   // phones 0: the gauge was reset, it knows nobody
-        { ls("tg-bt-no", name); throw bootErr(); }
+      if (gate.open) { waitTill = 0; return; }
+      if (waitTill || !known || gate.phones === 0 || (tried && gate.refused)) return waitBoot(c);   // phones 0: the gauge was reset, it knows nobody
+      // A paired iPhone turns encryption on by itself right after connecting. Still not let in a moment later = it has
+      // forgotten the gauge: wait for BOOT instead of letting it ask for a code.
+      if (IOS && v.byteLength > 5) {
+        if (again) return waitBoot(c);
+        return new Promise(function (r) { setTimeout(r, 1500); }).then(function () { return readGate(c, true); });
+      }
     });
   }
 
   // ---------------------------------------------------------------- connect / reconnect
-  var openNo = 0;
+  var openNo = 0, failOpen = null;                // failOpen: ends the connect in progress when its link drops
   function open() {                               // gives up after 45 s (time enough to answer the phone's pairing question)
-    var my = ++openNo, t = 0;
-    return Promise.race([openLink(my), new Promise(function (_, rej) { t = setTimeout(function () { rej(new Error(L("เชื่อมต่อนานเกินไป ลองใหม่", "Connecting took too long, try again"))); }, 45000); })])
-      .then(function () { clearTimeout(t); }, function (e) {
-        clearTimeout(t);
+    var my = ++openNo, t = 0, fail = null;
+    return Promise.race([openLink(my), new Promise(function (_, rej) { fail = failOpen = rej; }), new Promise(function (_, rej) { (function arm() { t = setTimeout(function () { if (waiting()) return arm(); rej(new Error(L("เชื่อมต่อนานเกินไป ลองใหม่", "Connecting took too long, try again"))); }, 45000); })(); })])
+      .then(function () { clearTimeout(t); if (failOpen === fail) failOpen = null; }, function (e) {
+        clearTimeout(t); if (failOpen === fail) failOpen = null;
         if (my === openNo) { openNo++; try { dev.gatt.disconnect(); } catch (x) {} }
         throw e;
       });
@@ -1217,14 +1232,19 @@ window.MAP_STORE = {
     setState(T.state === "on" ? "on" : (T.state === "lost" ? "lost" : "connecting"));
     return dev.gatt.connect().then(function (srv) { return srv.getPrimaryService(SVC); }).then(function (svc) {
       // GATE first and alone: an iPhone asks to pair as soon as Bluefy touches one of the locked characteristics
-      return svc.getCharacteristic(C_GATE).catch(function () { return null; }).then(readGate).then(function () {
+      return svc.getCharacteristic(C_GATE).catch(function () { return null; }).then(function (g) { return readGate(g); }).then(function () {
         return Promise.all([svc.getCharacteristic(C_LIVE), svc.getCharacteristic(C_REQ), svc.getCharacteristic(C_RES), svc.getCharacteristic(C_OTA)]);
       });
     }).then(function (c) {
+      if (my !== openNo) throw new Error("replaced");   // given up meanwhile: a late hello would ask to pair a second time
       ch = { live: c[0], req: c[1], res: c[2], ota: c[3] };
       // hello first: the board only answers phones it knows, so this is where Android pairs (and asks for the PIN, if one is set)
       tried = true;
-      return gatt(function () { return wr(ch.req, u8([4, 0, 0, 0, IOS ? 10 : 1, PULL ? 1 : 0])); });   // byte 4: live every n x 100 ms; byte 5 bit 0: pull mode
+      return gatt(function () { return wr(ch.req, u8([4, 0, 0, 0, IOS ? 10 : 1, PULL ? 1 : 0])); })   // byte 4: live every n x 100 ms; byte 5 bit 0: pull mode
+        .catch(function (e) {                     // pairing was turned down on the phone: do not ask again and again
+          if (!gate || !gate.open || gate.ok) throw e;
+          var x = new Error(L("ยังไม่ได้จับคู่ กดเชื่อมต่อแล้วกด Pair / จับคู่", "Not paired yet: tap connect, then Pair")); x.gate = true; throw x;
+        });
     }).then(function () {
       ch.res.addEventListener("characteristicvaluechanged", onRes);
       ch.live.addEventListener("characteristicvaluechanged", onLive);
@@ -1243,43 +1263,54 @@ window.MAP_STORE = {
   function sub(c) {
     return gatt(function () { return c.stopNotifications().catch(function () {}); }).then(function () { return gatt(function () { return c.startNotifications(); }); });
   }
+  var lostNo = 0, retrying = false;
+  function dropped() {                            // the link went down: while connecting, whoever started that deals with it
+    if (failOpen) { var f = failOpen; failOpen = null; f(new TypeError("link lost")); } else lost();
+  }
   function lost() {
+    if (retrying) return;                         // one retry loop at a time, or the phone would be asked to pair twice
+    var my = ++lostNo;
     ch = {};
     if (cur) { var c = cur; cur = null; clearTimeout(c.timer); c.reject(new TypeError("Bluetooth link lost")); }
     if (!wantOn) { setState("off"); return; }
     setState("lost");
     clearTimeout(retryT);
-    var tries = 0;
+    var tries = 0; retrying = true;
     (function again() {
-      if (!wantOn || T.state === "on") return;
-      open().catch(function (e) {
-        if (e && e.gate) { wantOn = false; try { dev.gatt.disconnect(); } catch (x) {} setState("off", e.message); return; }
+      if (my !== lostNo) return;
+      if (!wantOn || T.state === "on") { retrying = false; return; }
+      open().then(function () { if (my === lostNo) retrying = false; }).catch(function (e) {
+        if (my !== lostNo) return;
+        if (e && e.gate) { retrying = false; wantOn = false; waitTill = 0; try { dev.gatt.disconnect(); } catch (x) {} setState("off", e.message); return; }
         if (++tries === 4 && gate && !gate.open) T.err = L("ต่อไม่ติดหลายครั้ง · ถ้าเพิ่งล้างค่ากล่อง: กดปุ่ม BOOT ที่กล่องสั้นๆ 1 ครั้ง แล้วลบเกจออกจากรายการบลูทูธของมือถือ", "Several tries failed · If the gauge was just reset: press BOOT on it briefly and remove it from the phone's Bluetooth list");
         retryT = setTimeout(again, Math.min(3000, tries * 500)); });
     })();
   }
   function useDevice(d) {
-    if (dev && dev !== d) { try { dev.removeEventListener("gattserverdisconnected", lost); } catch (e) {} }
-    dev = d; dev.addEventListener("gattserverdisconnected", lost);
+    if (dev && dev !== d) { try { dev.removeEventListener("gattserverdisconnected", dropped); } catch (e) {} }
+    dev = d; dev.addEventListener("gattserverdisconnected", dropped);
   }
   T.connect = function () {                       // needs a tap (Chrome asks the user to pick the gauge)
     if (MOCK) { startGps(); return Promise.resolve(); }
     if (!navigator.bluetooth) { setState("off", L("เบราว์เซอร์นี้ใช้บลูทูธไม่ได้ ใช้ Chrome บน Android", "This browser has no Bluetooth. Use Chrome on Android.")); return Promise.resolve(); }
-    wantOn = true;
+    wantOn = true; waitTill = 0; tried = false; retrying = false; lostNo++;
     return navigator.bluetooth.requestDevice({ filters: [{ services: [SVC] }] }).then(function (d) { useDevice(d); return open(); })
       .catch(function (e) {
         var m = String(e && e.message || e);
-        if (e && e.gate) { wantOn = false; try { dev.gatt.disconnect(); } catch (x) {} setState("off", m); return; }
+        if (T.state === "on" || retrying) return;
+        if (e && e.gate) { wantOn = false; waitTill = 0; try { dev.gatt.disconnect(); } catch (x) {} setState("off", m); return; }
+        if (waiting() && dev) { lost(); return; }   // BOOT was pressed: the gauge drops the waiting link, connect again and pair
         if (/cancel/i.test(m) || (e && e.name === "NotFoundError")) {   // closed the list, often because the gauge was not in it
           if (T.state !== "on") setState("off", L("ไม่เจอเกจในรายการ? บิดกุญแจเปิดอยู่ไหม · ต่อได้ทีละเครื่อง: ถ้ามือถืออีกเครื่องเปิดแอปอยู่ ให้กดตัดการเชื่อมต่อหรือปิดแอปบนเครื่องนั้นก่อน",
             "Gauge not in the list? Is the key on? · One phone at a time: if another phone has the app open, disconnect or close it there first"));
           return;
         }
+        if (/^\d+$/.test(m)) m = L("ต่อไม่สำเร็จ กดเชื่อมต่ออีกครั้ง", "Could not connect, tap connect again");   // Bluefy gives a bare number
         if (/auth|pair|security|insufficient/i.test(m)) m = gate && !gate.pin ? bootErr().message : L("จับคู่ไม่สำเร็จ ลองใหม่แล้วใส่รหัส PIN 6 หลักที่ตั้งไว้ในตัวช่วยตั้งค่า", "Pairing failed. Try again and enter the 6-digit PIN set in the setup wizard.");
         setState(T.state === "on" ? "on" : "off", m);
       });
   };
-  T.disconnect = function () { wantOn = false; clearTimeout(retryT); if (dev && dev.gatt.connected) dev.gatt.disconnect(); else setState("off"); };
+  T.disconnect = function () { wantOn = false; waitTill = 0; retrying = false; lostNo++; clearTimeout(retryT); if (dev && dev.gatt.connected) dev.gatt.disconnect(); else setState("off"); };
   // Chrome remembers the gauge picked before; reconnect without asking when it allows (no tap needed)
   function autoConnect() {
     if (MOCK) { setState("on", ""); T.name = "mock board"; return; }
@@ -1531,6 +1562,7 @@ window.MAP_STORE = {
     var s = T.state;
     if (!T.supported && IOS) return [L("iPhone: เปิดแอปนี้ในแอป Bluefy", "iPhone: open this app in Bluefy"), L("Safari และ Chrome บน iPhone ใช้บลูทูธไม่ได้ · 1) ติดตั้ง Bluefy (ฟรี) 2) คัดลอกลิงก์ 3) เปิด Bluefy แล้ววางลิงก์ในช่องที่อยู่", "Safari and Chrome on iPhone have no Bluetooth · 1) Install Bluefy (free) 2) Copy the link 3) Open Bluefy and paste it in the address bar")];
     if (!T.supported) return [L("บลูทูธใช้ไม่ได้ในเบราว์เซอร์นี้", "No Bluetooth in this browser"), L("Android: เปิดใน Chrome · iPhone: เปิดในแอป Bluefy · หรือต่อ Wi-Fi ของเกจแล้วเปิด http://192.168.4.1", "Android: open in Chrome · iPhone: open in the Bluefy app · or join the gauge's Wi-Fi and open http://192.168.4.1")];
+    if (waiting() && (s === "connecting" || s === "lost")) return [L("รอกดปุ่ม BOOT ที่กล่องเกจ…", "Waiting for BOOT on the gauge…"), L("กดสั้นๆ 1 ครั้ง (อย่ากดค้าง) แล้วกด Pair / จับคู่ ในหน้าต่างที่ขึ้นมา · ทำแค่ครั้งแรกของมือถือเครื่องนี้", "Press it briefly once (do not hold), then tap Pair in the window that appears · Only the first time on this phone")];
     if (s === "connecting") return [L("กำลังเชื่อมต่อเกจ…", "Connecting to the gauge…"), ""];
     if (s === "lost") return [L("สัญญาณบลูทูธหลุด กำลังต่อใหม่…", "Bluetooth link lost, reconnecting…"), T.err || L("บิดกุญแจเปิดอยู่ไหม", "Is the key on?")];
     return [L("ยังไม่ได้เชื่อมต่อเกจ", "Not connected to the gauge"), T.err || L("บิดกุญแจ แล้วกดเชื่อมต่อ เลือกเกจในรายการ · ครั้งแรกของมือถือเครื่องนี้: กดปุ่ม BOOT ที่กล่องสั้นๆ 1 ครั้งก่อน", "Key on, tap connect and pick the gauge · First time on this phone: press BOOT on the gauge briefly first")];
@@ -1678,7 +1710,7 @@ window.MAP_STORE = {
         '<button class="btn" type="button" id="bt-apoff">' + L("ปิด Wi-Fi ของบอร์ด", "Turn board Wi-Fi off") + '</button>' +
         '<button class="btn" type="button" id="bt-off">' + L("ตัดการเชื่อมต่อ", "Disconnect") + '</button></div>' +
         '<p class="note">' + L("ความเร็วมาจาก GPS ของเกจถ้าเกจมีโมดูล GPS ถ้าไม่มีจะใช้ GPS ของมือถือ (ECU ของ Wave 110i ไม่ส่งความเร็ว) ได้ราว 1 ครั้งต่อวินาที ตัวที่ใช้ต้องเห็นท้องฟ้า · Wi-Fi ของบอร์ดใช้ตอนอยากเปิดหน้าเกจจากมือถือเครื่องอื่นหรือ iPhone (http://192.168.4.1) บอร์ดปิด Wi-Fi เองเมื่อแอปนี้ต่อบลูทูธ และปิดอีกครั้งเมื่อไม่มีใครต่อ 10 นาที",
-          "Speed comes from the gauge's GPS module if it has one, else from the phone's GPS (the Wave 110i ECU sends none), about once a second; the one in use must see the sky · The board's Wi-Fi is for opening the gauge on another phone or an iPhone (http://192.168.4.1); the board turns it off once this app connects over Bluetooth, and again after 10 minutes with nobody on it") + '</p><p class="note" style="opacity:.6">' + L("รุ่นแอป ", "App build ") + "2026-12-21 02:12" + '</p></div>');
+          "Speed comes from the gauge's GPS module if it has one, else from the phone's GPS (the Wave 110i ECU sends none), about once a second; the one in use must see the sky · The board's Wi-Fi is for opening the gauge on another phone or an iPhone (http://192.168.4.1); the board turns it off once this app connects over Bluetooth, and again after 10 minutes with nobody on it") + '</p><p class="note" style="opacity:.6">' + L("รุ่นแอป ", "App build ") + "2026-12-21 02:42" + '</p></div>');
       var first = set.querySelector(".card");   // the settings page may already be in groups: the card goes next to the first card, wherever it is
       if (first) first.parentNode.insertBefore(card, first); else set.appendChild(card);
       card.querySelector("#bt-go").addEventListener("click", T.connect);

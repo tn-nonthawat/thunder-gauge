@@ -1,4 +1,4 @@
-<!doctype html><html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#0b0e14"><link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="icon-192.png"><script>window.onerror=function(m,u,l,c,e){var t=m+" @"+l+":"+c+(e&&e.stack?"\n"+e.stack:"");try{var x=new XMLHttpRequest();x.open("POST","/__err");x.send(navigator.userAgent+"\n"+t);}catch(_){}var d=document.getElementById("tg-err");if(!d&&document.body){d=document.createElement("pre");d.id="tg-err";d.style.cssText="position:fixed;left:0;right:0;bottom:0;z-index:2147483647;margin:0;padding:8px;max-height:45vh;overflow:auto;white-space:pre-wrap;font:11px monospace;background:#300;color:#fdd";document.body.appendChild(d);}if(d)d.textContent+=t+"\n";};window.addEventListener("unhandledrejection",function(e){window.onerror("promise: "+(e.reason&&(e.reason.stack||e.reason.message)||e.reason),"",0,0,null);});if(location.port==="8769")window.addEventListener("load",function(){setTimeout(function(){try{var b=document.body,cs=getComputedStyle(b),x=new XMLHttpRequest();x.open("POST","/__err");x.send("STATUS "+navigator.userAgent+"\nsize "+innerWidth+"x"+innerHeight+" body kids "+b.children.length+" text "+b.innerText.length+" bg "+cs.backgroundColor+" color "+cs.color+" display "+cs.display+" opacity "+cs.opacity+" scrollH "+document.documentElement.scrollHeight+"\nble "+!!navigator.bluetooth+" geo "+!!navigator.geolocation+" tg "+(window.TGBLE&&TGBLE.state)+" view "+document.querySelector(".view:not([hidden])")+"\n"+b.innerText.slice(0,200));}catch(e){}},2500);});</script></head><body>
+<!doctype html><html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#0b0e14"><link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="icon-192.png"><script>window.onerror=function(m,u,l,c,e){var t=m+" @"+l+":"+c+(e&&e.stack?"\n"+e.stack:"");try{var x=new XMLHttpRequest();x.open("POST","/__err");x.send(navigator.userAgent+"\n"+t);}catch(_){}var d=document.getElementById("tg-err");if(!d&&document.body){d=document.createElement("pre");d.id="tg-err";d.style.cssText="position:fixed;left:0;right:0;bottom:0;z-index:2147483647;margin:0;padding:8px;max-height:45vh;overflow:auto;white-space:pre-wrap;font:11px monospace;background:#300;color:#fdd";document.body.appendChild(d);}if(d)d.textContent+=t+"\n";};if(location.port==="8769")window.addEventListener("unhandledrejection",function(e){window.onerror("promise: "+(e.reason&&(e.reason.stack||e.reason.message)||e.reason),"",0,0,null);});if(location.port==="8769")window.addEventListener("load",function(){setTimeout(function(){try{var b=document.body,cs=getComputedStyle(b),x=new XMLHttpRequest();x.open("POST","/__err");x.send("STATUS "+navigator.userAgent+"\nsize "+innerWidth+"x"+innerHeight+" body kids "+b.children.length+" text "+b.innerText.length+" bg "+cs.backgroundColor+" color "+cs.color+" display "+cs.display+" opacity "+cs.opacity+" scrollH "+document.documentElement.scrollHeight+"\nble "+!!navigator.bluetooth+" geo "+!!navigator.geolocation+" tg "+(window.TGBLE&&TGBLE.state)+" view "+document.querySelector(".view:not([hidden])")+"\n"+b.innerText.slice(0,200));}catch(e){}},2500);});</script></head><body>
 <title>Thunder Gauge Lite</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <style>
@@ -1006,7 +1006,7 @@ window.MAP_STORE = {
   "use strict";
   var SVC = "7e9c0001-3f2a-4c55-9d1e-5467617567e1", C_LIVE = "7e9c0002-3f2a-4c55-9d1e-5467617567e1",
       C_REQ = "7e9c0003-3f2a-4c55-9d1e-5467617567e1", C_RES = "7e9c0004-3f2a-4c55-9d1e-5467617567e1",
-      C_OTA = "7e9c0005-3f2a-4c55-9d1e-5467617567e1";
+      C_OTA = "7e9c0005-3f2a-4c55-9d1e-5467617567e1", C_GATE = "7e9c0006-3f2a-4c55-9d1e-5467617567e1";
   var qs = new URLSearchParams(location.search);
   var MOCK = qs.has("mock");
   var realFetch = window.fetch.bind(window);
@@ -1026,6 +1026,9 @@ window.MAP_STORE = {
   // ---------------------------------------------------------------- GATT plumbing
   var dev = null, ch = {}, gq = Promise.resolve(), retryT = 0, wantOn = false;
   function gatt(fn) { var p = gq.then(fn); gq = p.catch(function () {}); return p; }   // one GATT operation at a time
+  // Bluefy may never answer an operation that was running when the link dropped (a hello waiting for pairing): the queue
+  // then waits for ever and the next link is paired but silent (seen 2026-12-21). Every new link starts an empty queue.
+  function freshQueue() { gq = Promise.resolve(); }
   function u8(a) { return new Uint8Array(a); }
   // write with response; older Web Bluetooth (Bluefy on iPhone) only has writeValue, which also waits for the answer here
   function wr(c, v) { return c.writeValueWithResponse ? c.writeValueWithResponse(v) : c.writeValue(v); }
@@ -1173,15 +1176,53 @@ window.MAP_STORE = {
     });
   };
 
+  // ---------------------------------------------------------------- the gauge's lock (firmware from 2026-12-21)
+  // A phone the gauge does not know can pair only for a minute after a short press of BOOT on it. GATE (readable by
+  // anyone) tells whether that minute is running and whether a pairing was just refused, so the app can say "press BOOT"
+  // instead of failing without a reason. Older firmware has no GATE: gate stays null and nothing here applies.
+  var gate = null, tried = false;
+  function ls(k, v) { try { if (v === undefined) return localStorage.getItem(k) || ""; if (v) localStorage.setItem(k, v); else localStorage.removeItem(k); } catch (e) {} return ""; }
+  function bootErr() {
+    var e = new Error(L("กดปุ่ม BOOT ที่กล่องเกจสั้นๆ 1 ครั้ง (อย่ากดค้าง) แล้วกดเชื่อมต่อภายใน 1 นาที · ทำแค่ครั้งแรกของมือถือเครื่องนี้ · ถ้ายังไม่ได้ ให้ลบเกจออกจากรายการบลูทูธของมือถือก่อน",
+      "Press BOOT on the gauge briefly (do not hold it), then tap connect within 1 minute · Only the first time on this phone · Still failing? Remove the gauge from the phone's Bluetooth list first"));
+    e.gate = true; return e;
+  }
+  function readGate(c) {
+    gate = null;
+    if (!c) return Promise.resolve();
+    return gatt(function () { return c.readValue(); }).then(function (v) {
+      if (v.byteLength < 4 || v.getUint8(0) !== 1) return;
+      gate = { open: !!v.getUint8(1), pin: !!v.getUint8(2), refused: !!v.getUint8(3), phones: v.byteLength > 4 ? v.getUint8(4) : -1 };
+      var name = dev.name || "", known = ls("tg-bt-name") === name && ls("tg-bt-no") !== name;
+      if (!gate.open && (!known || gate.phones === 0 || (tried && gate.refused)))   // phones 0: the gauge was reset, it knows nobody
+        { ls("tg-bt-no", name); throw bootErr(); }
+    });
+  }
+
   // ---------------------------------------------------------------- connect / reconnect
-  function open() {
+  var openNo = 0;
+  function open() {                               // gives up after 45 s (time enough to answer the phone's pairing question)
+    var my = ++openNo, t = 0;
+    return Promise.race([openLink(my), new Promise(function (_, rej) { t = setTimeout(function () { rej(new Error(L("เชื่อมต่อนานเกินไป ลองใหม่", "Connecting took too long, try again"))); }, 45000); })])
+      .then(function () { clearTimeout(t); }, function (e) {
+        clearTimeout(t);
+        if (my === openNo) { openNo++; try { dev.gatt.disconnect(); } catch (x) {} }
+        throw e;
+      });
+  }
+  function openLink(my) {
     if (!dev) return Promise.reject(new Error("no device"));
+    freshQueue();
     setState(T.state === "on" ? "on" : (T.state === "lost" ? "lost" : "connecting"));
     return dev.gatt.connect().then(function (srv) { return srv.getPrimaryService(SVC); }).then(function (svc) {
-      return Promise.all([svc.getCharacteristic(C_LIVE), svc.getCharacteristic(C_REQ), svc.getCharacteristic(C_RES), svc.getCharacteristic(C_OTA)]);
+      return Promise.all([svc.getCharacteristic(C_LIVE), svc.getCharacteristic(C_REQ), svc.getCharacteristic(C_RES), svc.getCharacteristic(C_OTA),
+        svc.getCharacteristic(C_GATE).catch(function () { return null; })]);
     }).then(function (c) {
       ch = { live: c[0], req: c[1], res: c[2], ota: c[3] };
-      // hello first: the board only answers paired phones, so this is where Android asks for the PIN
+      return readGate(c[4]);
+    }).then(function () {
+      // hello first: the board only answers phones it knows, so this is where Android pairs (and asks for the PIN, if one is set)
+      tried = true;
       return gatt(function () { return wr(ch.req, u8([4, 0, 0, 0, IOS ? 10 : 1, PULL ? 1 : 0])); });   // byte 4: live every n x 100 ms; byte 5 bit 0: pull mode
     }).then(function () {
       ch.res.addEventListener("characteristicvaluechanged", onRes);
@@ -1191,7 +1232,9 @@ window.MAP_STORE = {
       .then(function () { return gatt(function () { return ch.live.readValue(); }); })
       .then(function (v) { onLive({ target: { value: v } }); })
       .then(function () {
-        T.name = dev.name || ""; try { localStorage.setItem("tg-bt-name", T.name); } catch (e) {}
+        if (my !== openNo) throw new Error("replaced");
+        tried = false;
+        T.name = dev.name || ""; ls("tg-bt-name", T.name); ls("tg-bt-no", "");
         setState("on", ""); wake(); pump();
       });
   }
@@ -1208,7 +1251,10 @@ window.MAP_STORE = {
     var tries = 0;
     (function again() {
       if (!wantOn || T.state === "on") return;
-      open().catch(function () { tries++; retryT = setTimeout(again, Math.min(3000, tries * 500)); });
+      open().catch(function (e) {
+        if (e && e.gate) { wantOn = false; try { dev.gatt.disconnect(); } catch (x) {} setState("off", e.message); return; }
+        if (++tries === 4 && gate && !gate.open) T.err = L("ต่อไม่ติดหลายครั้ง · ถ้าเพิ่งล้างค่ากล่อง: กดปุ่ม BOOT ที่กล่องสั้นๆ 1 ครั้ง แล้วลบเกจออกจากรายการบลูทูธของมือถือ", "Several tries failed · If the gauge was just reset: press BOOT on it briefly and remove it from the phone's Bluetooth list");
+        retryT = setTimeout(again, Math.min(3000, tries * 500)); });
     })();
   }
   function useDevice(d) {
@@ -1222,12 +1268,13 @@ window.MAP_STORE = {
     return navigator.bluetooth.requestDevice({ filters: [{ services: [SVC] }] }).then(function (d) { useDevice(d); return open(); })
       .catch(function (e) {
         var m = String(e && e.message || e);
+        if (e && e.gate) { wantOn = false; try { dev.gatt.disconnect(); } catch (x) {} setState("off", m); return; }
         if (/cancel/i.test(m) || (e && e.name === "NotFoundError")) {   // closed the list, often because the gauge was not in it
           if (T.state !== "on") setState("off", L("ไม่เจอเกจในรายการ? บิดกุญแจเปิดอยู่ไหม · ต่อได้ทีละเครื่อง: ถ้ามือถืออีกเครื่องเปิดแอปอยู่ ให้กดตัดการเชื่อมต่อหรือปิดแอปบนเครื่องนั้นก่อน",
             "Gauge not in the list? Is the key on? · One phone at a time: if another phone has the app open, disconnect or close it there first"));
           return;
         }
-        if (/auth|pair|security|insufficient/i.test(m)) m = L("จับคู่ไม่สำเร็จ ลองใหม่แล้วใส่รหัส PIN 6 หลักที่ตั้งไว้ในตัวช่วยตั้งค่า", "Pairing failed. Try again and enter the 6-digit PIN set in the setup wizard.");
+        if (/auth|pair|security|insufficient/i.test(m)) m = gate && !gate.pin ? bootErr().message : L("จับคู่ไม่สำเร็จ ลองใหม่แล้วใส่รหัส PIN 6 หลักที่ตั้งไว้ในตัวช่วยตั้งค่า", "Pairing failed. Try again and enter the 6-digit PIN set in the setup wizard.");
         setState(T.state === "on" ? "on" : "off", m);
       });
   };
@@ -1472,9 +1519,9 @@ window.MAP_STORE = {
     "#tg-bt[hidden]{display:none}#tg-bt .m{flex:1;min-width:0;line-height:1.35}#tg-bt .m small{display:block;font-weight:400;color:var(--dim,#8d97ab);font-size:11.5px;white-space:normal}" +
     "#tg-bt button{flex:none;font:600 13px var(--font-body,system-ui);color:#fff;background:var(--accent,#ff3b30);border:0;border-radius:99px;padding:9px 14px;cursor:pointer}" +
     "#tg-bt .bb{display:flex;flex-direction:column;gap:6px;flex:none}#tg-bt .bb a{display:block;text-align:center;font:600 13px var(--font-body,system-ui);color:#fff;background:#2f6fe4;border-radius:99px;padding:9px 14px;text-decoration:none}#tg-bt .bb a[hidden],#tg-bt button[hidden]{display:none}" +
-    "#tg-pin{position:fixed;left:50%;transform:translateX(-50%);top:calc(10px + env(safe-area-inset-top));z-index:901;display:flex;align-items:center;gap:10px;width:min(440px,calc(100% - 24px));box-sizing:border-box;background:var(--panel,#141924);color:var(--text,#e8edf6);border:1px solid var(--warn,#f2d24b);border-radius:16px;padding:10px 10px 10px 14px;box-shadow:0 6px 24px rgba(0,0,0,.45);font:600 13px var(--font-body,system-ui)}" +
-    "#tg-pin .m{flex:1;min-width:0;line-height:1.35}#tg-pin small{display:block;font-weight:400;color:var(--dim,#8d97ab);font-size:11.5px}#tg-pin .bb{display:flex;flex-direction:column;gap:6px;flex:none}" +
-    "#tg-pin button{font:600 13px var(--font-body,system-ui);border:0;border-radius:99px;padding:8px 14px;cursor:pointer;color:#fff;background:var(--accent,#ff3b30)}#tg-pin button.no{background:none;color:var(--dim,#8d97ab);border:1px solid var(--line,#2a3346)}" +
+    "#tg-pin,.tg-warn{position:fixed;left:50%;transform:translateX(-50%);top:calc(10px + env(safe-area-inset-top));z-index:901;display:flex;align-items:center;gap:10px;width:min(440px,calc(100% - 24px));box-sizing:border-box;background:var(--panel,#141924);color:var(--text,#e8edf6);border:1px solid var(--warn,#f2d24b);border-radius:16px;padding:10px 10px 10px 14px;box-shadow:0 6px 24px rgba(0,0,0,.45);font:600 13px var(--font-body,system-ui)}" +
+    "#tg-pin .m,.tg-warn .m{flex:1;min-width:0;line-height:1.35}#tg-pin small,.tg-warn small{display:block;font-weight:400;color:var(--dim,#8d97ab);font-size:11.5px}#tg-pin .bb,.tg-warn .bb{display:flex;flex-direction:column;gap:6px;flex:none}" +
+    "#tg-pin button,.tg-warn button{font:600 13px var(--font-body,system-ui);border:0;border-radius:99px;padding:8px 14px;cursor:pointer;color:#fff;background:var(--accent,#ff3b30)}#tg-pin button.no,.tg-warn button.no{background:none;color:var(--dim,#8d97ab);border:1px solid var(--line,#2a3346)}" +
     "#tg-bt i{width:9px;height:9px;border-radius:50%;flex:none;background:var(--dim,#8d97ab)}#tg-bt i.w{background:var(--warn,#f2d24b);animation:tgbtp 1s infinite alternate}@keyframes tgbtp{to{opacity:.3}}" +
     "#bt-card .bt-kv{display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-top:1px solid var(--line,#2a3346);font-size:13.5px}#bt-card .bt-kv:first-of-type{border-top:0}#bt-card .bt-kv span{color:var(--dim,#8d97ab)}#bt-card .bt-kv b{text-align:right}" +
     "#bt-card .acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}#bt-card .bt-err{color:var(--crit,#ff5a4e);font-size:13px}";
@@ -1484,8 +1531,8 @@ window.MAP_STORE = {
     if (!T.supported && IOS) return [L("iPhone: เปิดแอปนี้ในแอป Bluefy", "iPhone: open this app in Bluefy"), L("Safari และ Chrome บน iPhone ใช้บลูทูธไม่ได้ · 1) ติดตั้ง Bluefy (ฟรี) 2) คัดลอกลิงก์ 3) เปิด Bluefy แล้ววางลิงก์ในช่องที่อยู่", "Safari and Chrome on iPhone have no Bluetooth · 1) Install Bluefy (free) 2) Copy the link 3) Open Bluefy and paste it in the address bar")];
     if (!T.supported) return [L("บลูทูธใช้ไม่ได้ในเบราว์เซอร์นี้", "No Bluetooth in this browser"), L("Android: เปิดใน Chrome · iPhone: เปิดในแอป Bluefy · หรือต่อ Wi-Fi ของเกจแล้วเปิด http://192.168.4.1", "Android: open in Chrome · iPhone: open in the Bluefy app · or join the gauge's Wi-Fi and open http://192.168.4.1")];
     if (s === "connecting") return [L("กำลังเชื่อมต่อเกจ…", "Connecting to the gauge…"), ""];
-    if (s === "lost") return [L("สัญญาณบลูทูธหลุด กำลังต่อใหม่…", "Bluetooth link lost, reconnecting…"), L("บิดกุญแจเปิดอยู่ไหม", "Is the key on?")];
-    return [L("ยังไม่ได้เชื่อมต่อเกจ", "Not connected to the gauge"), T.err || L("บิดกุญแจ แล้วกดเชื่อมต่อ เลือกเกจในรายการ · ครั้งแรกไม่ต้องใส่ PIN (ถ้ามือถือถาม ให้ใส่ PIN ที่ตั้งไว้)", "Key on, tap connect and pick the gauge · No PIN the first time (if the phone asks, enter the PIN you set)")];
+    if (s === "lost") return [L("สัญญาณบลูทูธหลุด กำลังต่อใหม่…", "Bluetooth link lost, reconnecting…"), T.err || L("บิดกุญแจเปิดอยู่ไหม", "Is the key on?")];
+    return [L("ยังไม่ได้เชื่อมต่อเกจ", "Not connected to the gauge"), T.err || L("บิดกุญแจ แล้วกดเชื่อมต่อ เลือกเกจในรายการ · ครั้งแรกของมือถือเครื่องนี้: กดปุ่ม BOOT ที่กล่องสั้นๆ 1 ครั้งก่อน", "Key on, tap connect and pick the gauge · First time on this phone: press BOOT on the gauge briefly first")];
   }
   function gpsTxt() {
     var g = G.state, sat = G.src === "gauge" && LIVE.sats >= 0 ? " · " + LIVE.sats + L(" ดวง", " sats") : "";
@@ -1529,6 +1576,51 @@ window.MAP_STORE = {
     c.querySelector("#bt-apoff").hidden = !on || !apInfo || !apInfo.ap;
     c.querySelector(".bt-err").textContent = (T.state !== "on" && T.err) || (G.state !== "ok" ? G.err : "");
   }
+  // ---- phones the gauge knows: list in the Bluetooth card, and a warning when one was added since this phone last looked
+  var devs = null;
+  function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
+  function today() { var d = new Date(); return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate(); }
+  function dayTxt(n) { return n ? (n % 100) + "/" + (Math.floor(n / 100) % 100) + "/" + Math.floor(n / 10000) : L("ไม่ทราบวันที่", "date unknown"); }
+  function nameOf(d) { return d.label || L("มือถือ", "Phone") + (d.num ? " #" + d.num : ""); }
+  function phoneName() {
+    if (IOS) return Promise.resolve("iPhone");
+    var u = navigator.userAgentData;
+    return (u && u.getHighEntropyValues ? u.getHighEntropyValues(["model"]).then(function (j) { return j.model || ""; }).catch(function () { return ""; }) : Promise.resolve("")).then(function (m) { return m || "Android"; });
+  }
+  function btAsk(first) {
+    if (T.state !== "on") return;
+    window.fetch("/api/bt", { cache: "no-store" }).then(function (r) { if (!r.ok) throw 0; return r.json(); }).then(function (j) {
+      devs = j; paintDevs();
+      var me = j.list.filter(function (d) { return d.me; })[0], max = 0;
+      j.list.forEach(function (d) { max = Math.max(max, d.num); });
+      if (first && me && (!me.label || !me.day)) phoneName().then(function (n) {
+        return window.fetch("/api/bt/label", { method: "POST", body: new URLSearchParams({ label: me.label || n, day: today() }) });
+      }).then(function () { btAsk(); }).catch(function () {});
+      var key = "tg-bt-seen:" + T.name, seen = +ls(key) || 0;
+      // newer than this phone's own pairing and not seen yet
+      var added = j.list.filter(function (d) { return !d.me && d.num > Math.max(seen, me ? me.num : 0); });
+      if (added.length) newDev(added[added.length - 1], function () { ls(key, String(max)); }); else if (max !== seen) ls(key, String(max));
+    }).catch(function () {});
+  }
+  function btDel(id, then) {
+    window.fetch("/api/bt/del", { method: "POST", body: new URLSearchParams({ id: id }) }).then(function (r) { return r.json(); }).then(function () { if (then) then(); btAsk(); }).catch(function () {});
+  }
+  function newDev(d, seen) {
+    if (document.getElementById("tg-newdev") || !document.body) return;
+    var w = el('<div id="tg-newdev" class="tg-warn" role="alert"><div class="m"><b>' + L("มีมือถือเครื่องใหม่จับคู่กับเกจ", "A new phone was paired with your gauge") + '</b><small>' + esc(nameOf(d)) + " · " + dayTxt(d.day) + L(" · ใช่เครื่องของคุณไหม", " · Is it yours?") +
+      '</small></div><div class="bb"><button type="button" class="go">' + L("ไม่ใช่ ลบออก", "No, remove") + '</button><button type="button" class="no">' + L("ใช่", "Yes") + '</button></div></div>');
+    w.querySelector(".go").addEventListener("click", function () { w.remove(); btDel(d.id, seen); });
+    w.querySelector(".no").addEventListener("click", function () { w.remove(); seen(); });
+    document.body.appendChild(w);
+  }
+  function paintDevs() {
+    var b = document.getElementById("bt-devs"); if (!b) return;
+    b.hidden = T.state !== "on" || !devs;
+    if (b.hidden) return;
+    b.querySelector(".l").innerHTML = devs.list.map(function (d) {
+      return '<div class="bt-kv"><span>' + esc(nameOf(d)) + " · " + dayTxt(d.day) + "</span><b>" + (d.me ? L("เครื่องนี้", "this phone") : '<button type="button" class="btn" data-id="' + esc(d.id) + '">' + L("ลบ", "Remove") + "</button>") + "</b></div>";
+    }).join("");
+  }
   var setupAsked = false;
   // reminder: the board has no Bluetooth PIN and/or no Wi-Fi password yet. "Later" hides it until the app is opened again.
   function pinWarn(on) {
@@ -1545,12 +1637,12 @@ window.MAP_STORE = {
   }
   T.on(function (s) {
     if (s === "on") {
-      apAsk();
+      apAsk(); btAsk(true);
       if (!setupAsked) {                          // a board that was never set up: open the wizard, as the board's own page does
         setupAsked = true;
         window.fetch("/api/setup/look", { cache: "no-store" }).then(function (r) { return r.json(); }).then(function (j) {
           if (j && j.done === false) window.TGOV.open("setup.html");
-          else if (j && (j.nopin || j.nopass)) pinWarn(j);   // no PIN / no Wi-Fi password yet: anyone nearby could connect
+          else if (j && !j.lock && (j.nopin || j.nopass)) pinWarn(j);   // no PIN / no Wi-Fi password yet: anyone nearby could connect
         }).catch(function () {});
       }
     }
@@ -1576,6 +1668,8 @@ window.MAP_STORE = {
         '<div class="bt-kv"><span>' + L("Wi-Fi ของบอร์ด", "Board Wi-Fi") + '</span><b id="bt-ap">–</b></div>' +
         '<div class="bt-kv"><span>' + L("ซิงก์หน้าจอ", "Screen sync") + '</span><b id="bt-ui">–</b></div>' +
         '<div class="bt-kv"><span>' + L("รับข้อมูล", "Received") + '</span><b id="bt-rx">–</b></div>' +
+        '<div id="bt-devs" hidden><p class="note" style="margin:12px 0 4px"><b>' + L("มือถือที่จับคู่ไว้ (จำได้ 3 เครื่อง)", "Paired phones (3 at most)") + '</b></p><div class="l"></div><p class="note">' +
+          L("เครื่องใหม่จับคู่ได้เฉพาะหลังกดปุ่ม BOOT ที่กล่อง กด 1 ครั้งรับมือถือได้ 1 เครื่อง ถ้าครบ 3 เครื่องแล้ว เครื่องที่เก่าสุดจะถูกลบ", "A new phone can pair only after a press of BOOT on the gauge; one press lets in one phone. With 3 already paired, the oldest is removed") + '</p></div>' +
         '<p class="bt-err"></p><div class="acts">' +
         '<button class="btn go" type="button" id="bt-go">' + L("เชื่อมต่อเกจ", "Connect gauge") + '</button>' +
         '<button class="btn" type="button" id="bt-gpsgo">' + L("เปิด GPS", "Turn on GPS") + '</button>' +
@@ -1583,10 +1677,14 @@ window.MAP_STORE = {
         '<button class="btn" type="button" id="bt-apoff">' + L("ปิด Wi-Fi ของบอร์ด", "Turn board Wi-Fi off") + '</button>' +
         '<button class="btn" type="button" id="bt-off">' + L("ตัดการเชื่อมต่อ", "Disconnect") + '</button></div>' +
         '<p class="note">' + L("ความเร็วมาจาก GPS ของเกจถ้าเกจมีโมดูล GPS ถ้าไม่มีจะใช้ GPS ของมือถือ (ECU ของ Wave 110i ไม่ส่งความเร็ว) ได้ราว 1 ครั้งต่อวินาที ตัวที่ใช้ต้องเห็นท้องฟ้า · Wi-Fi ของบอร์ดใช้ตอนอยากเปิดหน้าเกจจากมือถือเครื่องอื่นหรือ iPhone (http://192.168.4.1) บอร์ดปิด Wi-Fi เองเมื่อแอปนี้ต่อบลูทูธ และปิดอีกครั้งเมื่อไม่มีใครต่อ 10 นาที",
-          "Speed comes from the gauge's GPS module if it has one, else from the phone's GPS (the Wave 110i ECU sends none), about once a second; the one in use must see the sky · The board's Wi-Fi is for opening the gauge on another phone or an iPhone (http://192.168.4.1); the board turns it off once this app connects over Bluetooth, and again after 10 minutes with nobody on it") + '</p><p class="note" style="opacity:.6">' + L("รุ่นแอป ", "App build ") + "2026-12-18 01:03" + '</p></div>');
+          "Speed comes from the gauge's GPS module if it has one, else from the phone's GPS (the Wave 110i ECU sends none), about once a second; the one in use must see the sky · The board's Wi-Fi is for opening the gauge on another phone or an iPhone (http://192.168.4.1); the board turns it off once this app connects over Bluetooth, and again after 10 minutes with nobody on it") + '</p><p class="note" style="opacity:.6">' + L("รุ่นแอป ", "App build ") + "2026-12-21 01:55" + '</p></div>');
       var first = set.querySelector(".card");   // the settings page may already be in groups: the card goes next to the first card, wherever it is
       if (first) first.parentNode.insertBefore(card, first); else set.appendChild(card);
       card.querySelector("#bt-go").addEventListener("click", T.connect);
+      card.querySelector("#bt-devs").addEventListener("click", function (e) {
+        var b = e.target.closest("button[data-id]"); if (!b) return;
+        if (confirm(L("ลบมือถือเครื่องนี้ออกจากเกจ? ถ้าจะใช้อีกต้องกด BOOT แล้วจับคู่ใหม่", "Remove this phone from the gauge? It will need BOOT and pairing to connect again."))) btDel(b.dataset.id);
+      });
       card.querySelector("#bt-off").addEventListener("click", T.disconnect);
       card.querySelector("#bt-gpsgo").addEventListener("click", startGps);
       card.querySelector("#bt-apon").addEventListener("click", function () { apAsk("?ap=1"); });
